@@ -1,0 +1,6 @@
+packages:
+  - .
+
+# Solo esbuild (binario nativo que usan tsx y vitest) puede ejecutar scripts de instalación.
+allowBuilds:
+  esbuild: true

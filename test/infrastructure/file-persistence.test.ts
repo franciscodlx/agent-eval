@@ -1,0 +1,95 @@
+import { cp, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { FileBaselineStore } from '../../src/infrastructure/persistence/file/file-baseline-store.js';
+import { FileRunRepository } from '../../src/infrastructure/persistence/file/file-run-repository.js';
+import { FileSampleRepository } from '../../src/infrastructure/persistence/file/file-sample-repository.js';
+import { FileSuiteRepository } from '../../src/infrastructure/persistence/file/file-suite-repository.js';
+import { caseResult, completedRun } from '../support/fixtures.js';
+
+const tmp = () => mkdtemp(join(tmpdir(), 'agent-evals-'));
+
+describe('FileSuiteRepository', () => {
+  it('carga y valida la suite y el dataset versionados en el repo', async () => {
+    const repo = new FileSuiteRepository('evals/suites');
+    const suite = await repo.get('support-agent');
+    const dataset = await repo.loadDataset(suite);
+    expect(suite.scorers.map((s) => s.type)).toContain('llm_judge');
+    expect(dataset.cases.length).toBeGreaterThanOrEqual(15);
+    await expect(repo.get('nope')).rejects.toThrow(/no existe/);
+  });
+
+  it('reporta archivo y línea de un caso inválido', async () => {
+    const dir = await tmp();
+    await writeFile(
+      join(dir, 'x.suite.yaml'),
+      'name: x\ndataset: x.jsonl\nagent: { type: support-demo }\nscorers: [{ type: contains }]\n',
+    );
+    await writeFile(join(dir, 'x.jsonl'), '{"id":"ok","input":"hola"}\n{"id":"bad id","input":"x"}\n');
+    const repo = new FileSuiteRepository(dir);
+    await expect(repo.loadDataset(await repo.get('x'))).rejects.toThrow(/x\.jsonl:2/);
+  });
+
+  it('rechaza suites con campos desconocidos', async () => {
+    const dir = await tmp();
+    await writeFile(
+      join(dir, 'y.suite.yaml'),
+      'name: y\ndataset: y.jsonl\nagent: { type: support-demo }\nscorers: [{ type: contains }]\nfoo: 1\n',
+    );
+    await expect(new FileSuiteRepository(dir).list()).rejects.toThrow(/y\.suite\.yaml/);
+  });
+
+  it('añade casos al JSONL sin duplicar ids', async () => {
+    const dir = await tmp();
+    await cp('evals', dir, { recursive: true });
+    const repo = new FileSuiteRepository(join(dir, 'suites'));
+    const suite = await repo.get('support-agent');
+    await repo.appendCase(suite, { id: 'nuevo', input: 'hola', tags: ['from-production'] });
+    expect(await readFile(join(dir, 'datasets/support-agent.jsonl'), 'utf8')).toContain('"id":"nuevo"');
+    await expect(repo.appendCase(suite, { id: 'nuevo', input: 'x' })).rejects.toThrow(/ya existe/);
+  });
+});
+
+describe('repositorios JSON', () => {
+  it('guarda, busca y lista corridas por fecha descendente y suite', async () => {
+    const repo = new FileRunRepository(await tmp());
+    const older = completedRun('run_a', [caseResult('a', true)]);
+    const newer = {
+      ...completedRun('run_b', [caseResult('a', true)]),
+      startedAt: '2026-11-28T00:00:00.000Z',
+    };
+    await repo.save(older);
+    await repo.save(newer);
+    expect((await repo.list()).map((r) => r.id)).toEqual(['run_b', 'run_a']);
+    expect(await repo.list({ suite: 'otra' })).toEqual([]);
+    expect(await repo.findById('run_zz')).toBeNull();
+    expect(await repo.findById('../etc/passwd')).toBeNull();
+    await expect(repo.save({ ...older, id: '../x' })).rejects.toThrow(/inválido/);
+  });
+
+  it('separa baselines por modo', async () => {
+    const store = new FileBaselineStore(await tmp());
+    await store.save(completedRun('run_off', [caseResult('a', true)]));
+    expect((await store.get('demo', 'offline'))?.id).toBe('run_off');
+    expect(await store.get('demo', 'live')).toBeNull();
+  });
+
+  it('guarda muestras de producción', async () => {
+    const repo = new FileSampleRepository(await tmp());
+    const sample = {
+      id: 'smp_1',
+      suite: 'demo',
+      input: 'i',
+      output: 'o',
+      toolCalls: [],
+      metadata: {},
+      receivedAt: '2026-11-27T00:00:00Z',
+      scores: [],
+      passed: true,
+    };
+    await repo.save(sample);
+    expect(await repo.findById('smp_1')).toEqual(sample);
+    expect(await repo.list({ suite: 'demo' })).toHaveLength(1);
+  });
+});

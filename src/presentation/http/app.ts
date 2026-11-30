@@ -1,0 +1,135 @@
+import express, { type NextFunction, type Request, type Response } from 'express';
+import helmet from 'helmet';
+import { z } from 'zod';
+import type { Logger } from '../../application/ports/system.js';
+import { DomainError, NotFoundError } from '../../domain/shared/errors.js';
+import type { AppServices } from '../app-services.js';
+
+const StartRunBody = z
+  .object({ variant: z.string().optional(), tags: z.array(z.string()).optional() })
+  .strict();
+
+const SampleBody = z
+  .object({
+    suite: z.string().min(1),
+    input: z.string().min(1),
+    output: z.string(),
+    toolCalls: z.array(z.object({ name: z.string(), input: z.unknown() })).optional(),
+    traceId: z
+      .string()
+      .regex(/^[0-9a-f]{32}$/)
+      .optional(),
+    latencyMs: z.number().nonnegative().optional(),
+    metadata: z.record(z.string(), z.string()).optional(),
+  })
+  .strict();
+
+const PromoteSampleBody = z
+  .object({
+    expected: z.string().optional(),
+    rubric: z.string().optional(),
+    mustInclude: z.array(z.string()).optional(),
+  })
+  .strict();
+
+const limitQuery = (q: unknown): number => {
+  const n = Number(q);
+  return Number.isInteger(n) && n > 0 ? Math.min(n, 200) : 50;
+};
+const optionalString = (q: unknown): string | undefined =>
+  typeof q === 'string' && q !== '' ? q : undefined;
+
+export interface HttpOptions {
+  readonly publicDir: string;
+  readonly traceUiUrl?: string;
+  readonly logger: Logger;
+}
+
+/** API REST + dashboard estático. La lógica vive en los casos de uso; aquí solo se valida y traduce. */
+export function createHttpApp(app: AppServices, options: HttpOptions): express.Express {
+  const server = express();
+  server.disable('x-powered-by');
+  server.use(helmet());
+  server.use(express.json({ limit: '1mb' }));
+
+  server.get('/healthz', (_req, res) => {
+    res.json({ status: 'ok', mode: app.mode });
+  });
+
+  server.get('/api/config', (_req, res) => {
+    res.json({ mode: app.mode, traceUiUrl: options.traceUiUrl ?? null });
+  });
+
+  server.get('/api/suites', async (_req, res) => {
+    res.json(await app.queries.suitesOverview());
+  });
+
+  server.post('/api/suites/:suite/runs', async (req: Request<{ suite: string }>, res) => {
+    const body = StartRunBody.parse(req.body ?? {});
+    const started = await app.runSuite.start(req.params.suite, {
+      ...(body.variant !== undefined && { variant: body.variant }),
+      ...(body.tags !== undefined && { tags: body.tags }),
+    });
+    // La corrida sigue en segundo plano; el cliente consulta GET /api/runs/:id.
+    started.completion.catch((error: unknown) => {
+      options.logger.error('corrida en segundo plano falló', { runId: started.runId, error: String(error) });
+    });
+    res.status(202).json({ runId: started.runId });
+  });
+
+  server.get('/api/runs', async (req, res) => {
+    const suite = optionalString(req.query['suite']);
+    res.json(await app.queries.list({ ...(suite && { suite }), limit: limitQuery(req.query['limit']) }));
+  });
+
+  server.get('/api/runs/:id', async (req: Request<{ id: string }>, res) => {
+    res.json(await app.queries.get(req.params.id));
+  });
+
+  server.get('/api/runs/:id/compare', async (req: Request<{ id: string }>, res) => {
+    res.json(await app.compare.byRunId(req.params.id));
+  });
+
+  server.post('/api/runs/:id/baseline', async (req: Request<{ id: string }>, res) => {
+    const run = await app.promoteBaseline.execute(req.params.id);
+    res.json({ suite: run.suite, mode: run.context.mode, baselineRunId: run.id });
+  });
+
+  server.post('/api/production/samples', async (req, res) => {
+    const body = SampleBody.parse(req.body);
+    res.status(201).json(await app.samples.evaluate(body));
+  });
+
+  server.get('/api/production/samples', async (req, res) => {
+    const suite = optionalString(req.query['suite']);
+    res.json(await app.samples.list({ ...(suite && { suite }), limit: limitQuery(req.query['limit']) }));
+  });
+
+  server.post('/api/production/samples/:id/promote', async (req: Request<{ id: string }>, res) => {
+    const body = PromoteSampleBody.parse(req.body ?? {});
+    res.status(201).json(await app.samples.promote({ sampleId: req.params.id, ...body }));
+  });
+
+  server.use(express.static(options.publicDir, { index: 'index.html' }));
+
+  server.use((_req, res) => {
+    res.status(404).json({ error: 'not_found' });
+  });
+
+  server.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (error instanceof z.ZodError) {
+      res.status(400).json({ error: 'invalid_request', issues: error.issues });
+    } else if (error instanceof NotFoundError) {
+      res.status(404).json({ error: error.code, message: error.message });
+    } else if (error instanceof DomainError) {
+      res.status(409).json({ error: error.code, message: error.message });
+    } else {
+      options.logger.error('error no controlado', {
+        error: error instanceof Error ? error.stack : String(error),
+      });
+      res.status(500).json({ error: 'internal_error' });
+    }
+  });
+
+  return server;
+}

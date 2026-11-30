@@ -1,0 +1,44 @@
+# Entorno local completo: plataforma de evals (API + dashboard) y Jaeger como backend OTLP.
+#
+#   docker compose up -d --build
+#   Dashboard: http://localhost:7500   ·   Jaeger: http://localhost:16686
+#
+# Sin ANTHROPIC_API_KEY corre en modo offline (agente y juez deterministas). Con ella → modo live.
+
+name: agent-evals
+
+services:
+  jaeger:
+    image: jaegertracing/jaeger:2.5.0
+    ports:
+      - '127.0.0.1:16686:16686' # UI
+      - '127.0.0.1:4318:4318' # OTLP/HTTP (para la CLI ejecutada en el host)
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:16686 >/dev/null || exit 1']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  evals:
+    build: .
+    depends_on:
+      jaeger: { condition: service_started }
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PORT: '7500'
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      OTEL_SERVICE_NAME: agent-evals
+      # En local se exporta el contenido completo para depurar; en producción usar metadata_only.
+      OTEL_CONTENT_MODE: content
+      TRACE_UI_URL: http://localhost:16686
+    ports:
+      - '127.0.0.1:7500:7500'
+    volumes:
+      - evals-data:/app/.data
+      # Dataset y baselines del host: lo que se promueve desde el dashboard queda en el repo.
+      - ./evals:/app/evals
+
+volumes:
+  evals-data:

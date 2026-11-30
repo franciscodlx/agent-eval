@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Agent Evals</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <h1>Agent Evals</h1>
+        <p class="muted">
+          Evals y observabilidad de agentes · datasets · LLM-as-judge · OpenTelemetry · gates de CI
+        </p>
+      </div>
+      <div class="topbar-meta">
+        <span id="mode" class="badge">…</span>
+        <a id="trace-ui" class="button ghost" href="#" target="_blank" rel="noopener" hidden
+          >Abrir Jaeger ↗</a
+        >
+      </div>
+    </header>
+
+    <main>
+      <section aria-labelledby="suites-title">
+        <h2 id="suites-title">Suites</h2>
+        <div id="suites" class="cards"></div>
+      </section>
+
+      <section aria-labelledby="runs-title">
+        <div class="section-head">
+          <h2 id="runs-title">Corridas</h2>
+          <span id="runs-status" class="muted" aria-live="polite"></span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <caption class="sr-only">
+              Corridas recientes de evaluación
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Corrida</th>
+                <th scope="col">Suite</th>
+                <th scope="col">Agente</th>
+                <th scope="col">Estado</th>
+                <th scope="col" class="num">Pass rate</th>
+                <th scope="col" class="num">p95</th>
+                <th scope="col" class="num">Costo</th>
+                <th scope="col">Commit</th>
+                <th scope="col"><span class="sr-only">Acciones</span></th>
+              </tr>
+            </thead>
+            <tbody id="runs"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="samples-title">
+        <div class="section-head">
+          <h2 id="samples-title">Producción (evaluación online)</h2>
+          <span class="muted">POST /api/production/samples</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <caption class="sr-only">
+              Muestras de tráfico real evaluadas
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Recibida</th>
+                <th scope="col">Input</th>
+                <th scope="col">Output</th>
+                <th scope="col">Scores</th>
+                <th scope="col">Estado</th>
+                <th scope="col"><span class="sr-only">Acciones</span></th>
+              </tr>
+            </thead>
+            <tbody id="samples"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <dialog id="run-dialog" aria-labelledby="run-dialog-title">
+      <form method="dialog" class="dialog-head">
+        <h2 id="run-dialog-title">Corrida</h2>
+        <button class="button ghost" aria-label="Cerrar">✕</button>
+      </form>
+      <div id="run-detail"></div>
+    </dialog>
+  </body>
+</html>

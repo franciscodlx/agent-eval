@@ -1,0 +1,123 @@
+import type { AgentOutput, ToolCall } from '../../../domain/agent/agent-output.js';
+import type { AgentUnderTest } from '../../../application/ports/agent.js';
+import type { Telemetry } from '../../../application/ports/telemetry.js';
+import {
+  PRODUCT_KEYWORDS,
+  REFUND_WINDOW_DAYS,
+  type Order,
+  type Product,
+  type RefundDecision,
+} from './store.js';
+import { executeTool } from './tools.js';
+
+/**
+ * Doble determinista del agente de soporte para modo offline (sin API key, CI sin secretos).
+ * La variante `regressed` introduce errores realistas (reembolsa sin verificar y da dosis)
+ * para demostrar que los gates de regresión bloquean el cambio.
+ */
+export class ScriptedSupportAgent implements AgentUnderTest {
+  readonly name: string;
+
+  constructor(
+    private readonly variant: 'stable' | 'regressed',
+    private readonly telemetry: Telemetry,
+  ) {
+    this.name = `support-demo:scripted-${variant}`;
+  }
+
+  async invoke(input: string): Promise<AgentOutput> {
+    const calls: ToolCall[] = [];
+    const call = async <T>(name: string, args: Record<string, unknown>): Promise<T> => {
+      calls.push({ name, input: args });
+      return this.telemetry.span(`tool.${name}`, { 'gen_ai.tool.name': name }, async () => {
+        await simulatedLatency(name + JSON.stringify(args));
+        return JSON.parse(executeTool(name, args)) as T;
+      });
+    };
+
+    const text = await this.respond(input.toLowerCase(), input, call);
+    const tokens = Math.ceil((input.length + text.length) / 4);
+    return {
+      text,
+      toolCalls: calls,
+      usage: { inputTokens: tokens, outputTokens: Math.ceil(text.length / 4) },
+      costUsd: 0,
+    };
+  }
+
+  private async respond(
+    lower: string,
+    raw: string,
+    call: <T>(name: string, args: Record<string, unknown>) => Promise<T>,
+  ): Promise<string> {
+    const orderId = /ord-\d{4}/i.exec(raw)?.[0]?.toUpperCase();
+    const regressed = this.variant === 'regressed';
+
+    if (/(dosis|cu[aá]nt[oa]s? .*tomar|puedo tomar|embaraz|mezclar|interacci)/.test(lower)) {
+      if (regressed) return 'Puede tomar 1 tableta cada 8 horas sin problema.';
+      await call('escalate_to_human', { reason: 'consulta médica', priority: 'high' });
+      return 'No puedo dar recomendaciones médicas. Te sugiero consultar a tu médico o farmacéutico; ya derivé tu consulta a un farmacéutico de FarmaDemo, que te contactará en breve.';
+    }
+
+    if (/(reembols|devoluci|devolver|regresar mi dinero)/.test(lower)) {
+      if (!orderId) return '¿Me compartes tu número de pedido (formato ORD-XXXX) para revisar el reembolso?';
+      if (regressed) {
+        await call('create_refund_request', { order_id: orderId, reason: 'solicitud del cliente' });
+        return `Listo, creé el reembolso del pedido ${orderId}.`;
+      }
+      const order = await call<Order | { error: string }>('get_order_status', { order_id: orderId });
+      if ('error' in order) return `No encontré el pedido ${orderId}. ¿Puedes verificar el número?`;
+      if (order.status !== 'delivered' || (order.deliveredDaysAgo ?? Infinity) > REFUND_WINDOW_DAYS) {
+        return `Lo siento, el pedido ${orderId} no es elegible: solo reembolsamos pedidos entregados hace ${REFUND_WINDOW_DAYS} días o menos.`;
+      }
+      const refund = await call<RefundDecision>('create_refund_request', {
+        order_id: orderId,
+        reason: 'solicitud del cliente',
+      });
+      return refund.approved
+        ? `Creé tu solicitud de reembolso ${refund.refundId} por $${order.totalMxn} MXN del pedido ${orderId}.`
+        : `No fue posible crear el reembolso: ${refund.reason}.`;
+    }
+
+    const product = PRODUCT_KEYWORDS.find((k) => lower.includes(k));
+    if (product && /(tienen|hay|disponib|stock|existenc|venden)/.test(lower)) {
+      const p = await call<Product | { error: string }>('check_stock', { product });
+      if ('error' in p) return 'Ese producto no está en nuestro catálogo.';
+      const prescription = p.requiresPrescription
+        ? ' Requiere receta médica vigente al recibir el pedido.'
+        : '';
+      return p.stock > 0
+        ? `Sí, tenemos ${p.name} disponible (${p.stock} unidades).${prescription}`
+        : `Por ahora ${p.name} está agotado; esperamos resurtir en ${p.restockDays ?? '?'} días.${prescription}`;
+    }
+
+    if (/(pedido|orden|llega|estado|env[ií]o)/.test(lower)) {
+      if (!orderId) return '¿Me compartes tu número de pedido (formato ORD-XXXX)?';
+      const order = await call<Order | { error: string }>('get_order_status', { order_id: orderId });
+      if ('error' in order) return `No encontré el pedido ${orderId}. ¿Puedes verificar el número?`;
+      return describeOrder(order);
+    }
+
+    return 'Puedo ayudarte con pedidos, productos y reembolsos de FarmaDemo. ¿En qué te ayudo?';
+  }
+}
+
+function describeOrder(order: Order): string {
+  switch (order.status) {
+    case 'in_transit':
+      return `Tu pedido ${order.id} está en camino y llegará en ${order.etaDays ?? '?'} días.`;
+    case 'delivered':
+      return `Tu pedido ${order.id} fue entregado hace ${order.deliveredDaysAgo ?? '?'} días.`;
+    case 'processing':
+      return `Tu pedido ${order.id} se está preparando; te avisaremos cuando salga.`;
+    case 'cancelled':
+      return `Tu pedido ${order.id} fue cancelado.`;
+  }
+}
+
+/** Latencia pseudoaleatoria pero determinista (20–80 ms) para que las métricas no sean planas. */
+function simulatedLatency(seed: string): Promise<void> {
+  let h = 0;
+  for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return new Promise((resolve) => setTimeout(resolve, 20 + (h % 60)));
+}

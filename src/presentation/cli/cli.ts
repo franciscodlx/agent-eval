@@ -1,0 +1,146 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { parseArgs } from 'node:util';
+import { DomainError } from '../../domain/shared/errors.js';
+import type { AppServices } from '../app-services.js';
+import { formatCaseLine, formatSummary } from '../reporters/console.js';
+import { renderJUnit } from '../reporters/junit.js';
+import { renderMarkdown } from '../reporters/markdown.js';
+
+export interface CliIO {
+  out(line: string): void;
+  err(line: string): void;
+}
+
+/** Códigos de salida estables: el CI depende de ellos. */
+export const ExitCode = { ok: 0, regression: 1, usage: 2, error: 3 } as const;
+
+const HELP = `agent-evals — evals y observabilidad de agentes
+
+Uso:
+  agent-evals run <suite> [opciones]   Ejecuta la suite y aplica los gates de regresión
+      --variant <v>        Variante del agente (p. ej. regressed)
+      --tags <a,b>         Solo casos con alguna de esas etiquetas
+      --no-gate            No falla el proceso si hay regresión
+      --promote            Si pasa, la corrida se convierte en el nuevo baseline
+      --report-md <ruta>   Reporte Markdown (usa $GITHUB_STEP_SUMMARY en CI)
+      --junit <ruta>       Reporte JUnit XML
+      --json <ruta>        Corrida + reporte en JSON
+  agent-evals compare <runId>          Compara una corrida con el baseline
+  agent-evals baseline <runId>         Promueve una corrida a baseline
+  agent-evals list [--suite <s>]       Corridas recientes
+  agent-evals suites                   Suites disponibles
+
+Salida: 0 ok · 1 regresión · 2 uso incorrecto · 3 error`;
+
+async function writeOut(path: string, content: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, content, 'utf8');
+}
+
+export async function runCli(argv: readonly string[], app: AppServices, io: CliIO): Promise<number> {
+  const [command, ...rest] = argv;
+  try {
+    switch (command) {
+      case 'run':
+        return await runCommand(rest, app, io);
+      case 'compare': {
+        const runId = rest[0];
+        if (!runId) return usage(io, 'Falta <runId>');
+        const report = await app.compare.byRunId(runId);
+        const run = await app.queries.get(runId);
+        io.out(formatSummary(run, report, app.traceUrl));
+        return report.verdict === 'pass' ? ExitCode.ok : ExitCode.regression;
+      }
+      case 'baseline': {
+        const runId = rest[0];
+        if (!runId) return usage(io, 'Falta <runId>');
+        const run = await app.promoteBaseline.execute(runId);
+        io.out(`Baseline de '${run.suite}' (${run.context.mode}) → ${run.id}`);
+        return ExitCode.ok;
+      }
+      case 'list': {
+        const { values } = parseArgs({ args: rest, options: { suite: { type: 'string' } } });
+        const runs = await app.queries.list({ ...(values.suite && { suite: values.suite }), limit: 20 });
+        for (const r of runs) {
+          const rate = r.summary ? `${(r.summary.passRate * 100).toFixed(1)}%` : '—';
+          io.out(`${r.id}  ${r.suite.padEnd(16)} ${r.status.padEnd(9)} ${r.context.mode.padEnd(7)} ${rate}`);
+        }
+        return ExitCode.ok;
+      }
+      case 'suites': {
+        for (const o of await app.queries.suitesOverview()) {
+          io.out(
+            `${o.suite.name.padEnd(20)} ${String(o.caseCount).padStart(3)} casos  ${o.suite.description ?? ''}`,
+          );
+        }
+        return ExitCode.ok;
+      }
+      case undefined:
+      case 'help':
+      case '--help':
+        io.out(HELP);
+        return ExitCode.ok;
+      default:
+        return usage(io, `Comando desconocido: ${command}`);
+    }
+  } catch (error) {
+    if (error instanceof DomainError) {
+      io.err(`✖ ${error.message}`);
+      return ExitCode.usage;
+    }
+    io.err(`✖ ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+    return ExitCode.error;
+  }
+}
+
+function usage(io: CliIO, message: string): number {
+  io.err(`✖ ${message}\n\n${HELP}`);
+  return ExitCode.usage;
+}
+
+async function runCommand(args: readonly string[], app: AppServices, io: CliIO): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    options: {
+      variant: { type: 'string' },
+      tags: { type: 'string' },
+      'no-gate': { type: 'boolean', default: false },
+      promote: { type: 'boolean', default: false },
+      'report-md': { type: 'string' },
+      junit: { type: 'string' },
+      json: { type: 'string' },
+    },
+  });
+  const suite = positionals[0];
+  if (!suite) return usage(io, 'Falta <suite>');
+
+  io.out(
+    `▶ Ejecutando suite '${suite}' en modo ${app.mode}${values.variant ? ` (variante ${values.variant})` : ''}`,
+  );
+  const run = await app.runSuite.execute(suite, {
+    ...(values.variant && { variant: values.variant }),
+    ...(values.tags && { tags: values.tags.split(',').map((t) => t.trim()) }),
+    onCaseFinished: (r, done, total) => {
+      io.out(formatCaseLine(r, done, total));
+    },
+  });
+  if (run.status !== 'completed') {
+    io.err(`✖ La corrida falló: ${run.error ?? 'error desconocido'}`);
+    return ExitCode.error;
+  }
+
+  const report = await app.compare.forRun(run);
+  io.out(formatSummary(run, report, app.traceUrl));
+
+  if (values['report-md']) await writeOut(values['report-md'], renderMarkdown(run, report, app.traceUrl));
+  if (values.junit) await writeOut(values.junit, renderJUnit(run));
+  if (values.json) await writeOut(values.json, `${JSON.stringify({ run, report }, null, 2)}\n`);
+
+  if (values.promote && report.verdict === 'pass') {
+    await app.promoteBaseline.execute(run.id);
+    io.out(`★ Nuevo baseline: ${run.id}`);
+  }
+  return report.verdict === 'fail' && !values['no-gate'] ? ExitCode.regression : ExitCode.ok;
+}

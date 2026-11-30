@@ -1,0 +1,49 @@
+# Arquitectura
+
+## Capas (Clean Architecture)
+
+```
+src/
+  domain/          Puro, sin I/O. Casos, scores, corridas, resumen, comparación y gates.
+  application/     Casos de uso + puertos (interfaces). No conoce Claude, OTel ni el disco.
+  infrastructure/  Adaptadores: agentes (Claude, HTTP, doble offline), jueces, archivos, OTel, pino.
+  presentation/    CLI, API HTTP y reportes (consola, Markdown, JUnit). Solo usa casos de uso.
+  main/            Composition root: config (Zod) + cableado + puntos de entrada.
+```
+
+La dependencia solo apunta hacia dentro y **ESLint falla** si se cruza una frontera (`eslint.config.mjs`).
+
+## Flujo de una corrida
+
+```
+RunSuite.start(suite)
+  ├─ SuiteRepository → suite + dataset (validados con Zod)
+  ├─ AgentResolver   → AgentUnderTest (según suite y modo)
+  ├─ ScorerFactory   → scorers declarados
+  └─ por caso (concurrencia limitada), una traza propia:
+       eval.case                      ← eval.run.id, eval.case.id, eval.passed, eval.score.*
+       ├─ agent.invoke
+       │   ├─ anthropic.messages.create   (spans del SDK de Anthropic, mismo tracer provider)
+       │   └─ tool.<nombre>
+       └─ eval.judge                  ← gen_ai.request.model, eval.score
+           └─ anthropic.messages.create
+  → summarize() → RunRepository.save()
+CompareWithBaseline → compareRuns(candidata, baseline, gates) → RegressionReport
+```
+
+`traceId` se guarda en cada `CaseResult`: del reporte del PR o del dashboard se salta directo a la traza en Jaeger.
+
+## Decisiones clave
+
+- **Scorers deterministas primero; juez LLM después.** Las reglas (herramientas, textos, regex, latencia) son baratas y no son ambiguas; el juez cubre lo que no se expresa como regla. Un scorer sin expectativas para el caso queda `skipped` y no cuenta.
+- **Juez robusto.** Salida estructurada (`messages.parse` + Zod), razonamiento antes que nota, escala 1–5 normalizada, el texto del agente se trata como dato (anti prompt injection) y fallbacks del servidor ante negativas. Si el juez falla, el scorer puntúa 0 con la causa; la corrida no se cae.
+- **Gates honestos.** Lo que no se puede medir (sin baseline, base 0, modos distintos) queda `skipped`, nunca `pass`. Offline y live jamás se comparan.
+- **Baseline en git.** Cambiar la referencia es un diff revisable; el CI no necesita base de datos.
+- **Modo offline de primera clase.** El mismo pipeline corre sin secretos (PRs de forks, desarrollo local) con dobles deterministas claramente etiquetados.
+
+## Extender
+
+- **Nuevo agente**: implementar `AgentUnderTest` en `infrastructure/agents/` y añadir su `AgentSpec` (dominio + esquema Zod + `DefaultAgentResolver`). Para agentes externos basta `type: http`.
+- **Nuevo scorer**: función pura en `domain/scoring/` (o clase en `application/scoring/` si usa puertos), variante en `ScorerSpec` + esquema Zod + `ScorerFactory`. El `switch` exhaustivo obliga a cubrir el caso.
+- **Otra persistencia** (Postgres, S3): implementar `RunRepository` / `SampleRepository` / `BaselineStore` y cablear en `main/container.ts`.
+- **Otro backend de trazas**: solo `OTEL_EXPORTER_OTLP_ENDPOINT` (Honeycomb, Grafana, Datadog, Langfuse… cualquiera con OTLP/HTTP).

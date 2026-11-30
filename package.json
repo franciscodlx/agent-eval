@@ -1,0 +1,63 @@
+{
+  "name": "agent-evals",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Plataforma de evals y observabilidad de agentes: datasets, LLM-as-judge, trazas OpenTelemetry y gates de regresión en CI.",
+  "type": "module",
+  "packageManager": "pnpm@12.4.2",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "bin": {
+    "agent-evals": "dist/src/main/cli.js"
+  },
+  "scripts": {
+    "dev": "LOG_PRETTY=true tsx watch --env-file-if-exists=.env src/main/server.ts",
+    "start": "node --enable-source-maps dist/src/main/server.js",
+    "evals": "tsx --env-file-if-exists=.env src/main/cli.ts",
+    "evals:ci": "node --enable-source-maps dist/src/main/cli.js",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test",
+    "up": "docker compose up -d --build",
+    "down": "docker compose down"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.14.0",
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/context-async-hooks": "3.1.1",
+    "@opentelemetry/core": "3.1.1",
+    "@opentelemetry/exporter-trace-otlp-proto": "0.301.2",
+    "@opentelemetry/resources": "3.1.1",
+    "@opentelemetry/sdk-trace": "3.1.1",
+    "@opentelemetry/semantic-conventions": "1.45.0",
+    "express": "5.3.0",
+    "helmet": "8.3.0",
+    "pino": "10.4.0",
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/express": "5.0.6",
+    "@types/node": "22.20.7",
+    "@types/supertest": "7.2.1",
+    "@vitest/coverage-v8": "5.1.2",
+    "eslint": "10.15.0",
+    "eslint-config-prettier": "10.1.8",
+    "pino-pretty": "13.2.0",
+    "prettier": "3.10.1",
+    "supertest": "7.3.2",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "5.1.2"
+  }
+}
