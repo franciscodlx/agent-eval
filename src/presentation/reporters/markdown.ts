@@ -1,5 +1,5 @@
 import type { RegressionReport } from '../../domain/regression/compare.js';
-import type { EvalRun } from '../../domain/run/eval-run.js';
+import { attemptsOf, isFlaky, type EvalRun } from '../../domain/run/eval-run.js';
 
 const pct = (n: number): string => `${(n * 100).toFixed(1)}%`;
 const icon = { pass: '✅', fail: '❌', skipped: '⏭️' } as const;
@@ -32,9 +32,9 @@ export function renderMarkdown(
 
   if (s) {
     lines.push(
-      '| Pass rate | Casos | p50 | p95 | Costo | Tokens |',
-      '|---|---|---|---|---|---|',
-      `| **${pct(s.passRate)}** | ${s.passed}/${s.total} | ${s.latencyP50Ms} ms | ${s.latencyP95Ms} ms | $${s.totalCostUsd.toFixed(4)} | ${s.totalTokens} |`,
+      '| Pass rate | Casos | Repeticiones | Flaky | p50 | p95 | Costo | Tokens |',
+      '|---|---|---|---|---|---|---|---|',
+      `| **${pct(s.passRate)}** | ${s.passed}/${s.total} | ${s.trials} | ${s.flaky} | ${s.latencyP50Ms} ms | ${s.latencyP95Ms} ms | $${s.totalCostUsd.toFixed(4)} | ${s.totalTokens} |`,
       '',
       '### Gates',
       '| | Gate | Resultado |',
@@ -63,7 +63,10 @@ export function renderMarkdown(
           .filter((x) => !x.passed && x.skipped !== true)
           .map((x) => `${x.scorer}: ${x.reason}`)
           .join('<br>');
-      const mark = newFailures.has(r.caseId) ? ' 🆕' : '';
+      const all = attemptsOf(r);
+      const mark =
+        (newFailures.has(r.caseId) ? ' 🆕' : '') +
+        (isFlaky(r) ? ` 🎲 ${all.filter((a) => a.passed).length}/${all.length}` : '');
       const short = r.traceId.slice(0, 8);
       const trace = traceUrl ? `[${short}](${traceUrl(r.traceId)})` : `\`${short}\``;
       lines.push(`| \`${r.caseId}\`${mark} | ${cell(reasons)} | ${trace} |`);

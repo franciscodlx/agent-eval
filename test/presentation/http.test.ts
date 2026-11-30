@@ -60,6 +60,27 @@ describe('API HTTP', () => {
     expect((await request(http).get('/no-existe')).status).toBe(404);
   });
 
+  it('calibra el juez y exige force para promover una corrida con regresión', async () => {
+    const { http, services, agent } = setup();
+    const calibration = await request(http).post('/api/suites/demo/calibration');
+    expect(calibration.status).toBe(200);
+    expect(calibration.body).toMatchObject({ suite: 'demo', examples: 4 });
+
+    const good = await services.runSuite.execute('demo');
+    expect((await request(http).post(`/api/runs/${good.id}/baseline`)).status).toBe(200);
+    Object.assign(agent, { invoke: () => Promise.reject(new Error('caído')) });
+    const bad = await services.runSuite.execute('demo');
+    const refused = await request(http).post(`/api/runs/${bad.id}/baseline`).send({});
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe('baseline_regression');
+    const forced = await request(http).post(`/api/runs/${bad.id}/baseline`).send({ force: true });
+    expect(forced.body.baselineRunId).toBe(bad.id);
+
+    const trials = await request(http).post('/api/suites/demo/runs').send({ trials: 2 });
+    expect(trials.status).toBe(202);
+    expect((await request(http).post('/api/suites/demo/runs').send({ trials: 50 })).status).toBe(400);
+  });
+
   it('evalúa muestras de producción y las promueve al dataset', async () => {
     const { http } = setup();
     const bad = await request(http)

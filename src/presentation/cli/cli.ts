@@ -3,9 +3,11 @@ import { dirname } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DomainError } from '../../domain/shared/errors.js';
 import type { AppServices } from '../app-services.js';
+import { formatCalibration, renderCalibrationMarkdown } from '../reporters/calibration.js';
 import { formatCaseLine, formatSummary } from '../reporters/console.js';
 import { renderJUnit } from '../reporters/junit.js';
 import { renderMarkdown } from '../reporters/markdown.js';
+import { formatHealth } from '../reporters/monitoring.js';
 
 export interface CliIO {
   out(line: string): void;
@@ -21,13 +23,17 @@ Uso:
   agent-evals run <suite> [opciones]   Ejecuta la suite y aplica los gates de regresión
       --variant <v>        Variante del agente (p. ej. regressed)
       --tags <a,b>         Solo casos con alguna de esas etiquetas
+      --trials <n>         Repeticiones por caso (1-10); con ≥ 2 se detectan casos flaky
       --no-gate            No falla el proceso si hay regresión
       --promote            Si pasa, la corrida se convierte en el nuevo baseline
       --report-md <ruta>   Reporte Markdown (usa $GITHUB_STEP_SUMMARY en CI)
       --junit <ruta>       Reporte JUnit XML
       --json <ruta>        Corrida + reporte en JSON
+  agent-evals calibrate <suite>        Mide al juez contra etiquetas humanas (exit 1 si no está calibrado)
+      --report-md <ruta> · --json <ruta>
+  agent-evals monitor [<suite>]        Drift del tráfico de producción (exit 1 si hay alerta; para cron)
   agent-evals compare <runId>          Compara una corrida con el baseline
-  agent-evals baseline <runId>         Promueve una corrida a baseline
+  agent-evals baseline <runId> [--force]  Promueve una corrida a baseline (--force si no pasa los gates)
   agent-evals list [--suite <s>]       Corridas recientes
   agent-evals suites                   Suites disponibles
 
@@ -44,6 +50,13 @@ export async function runCli(argv: readonly string[], app: AppServices, io: CliI
     switch (command) {
       case 'run':
         return await runCommand(rest, app, io);
+      case 'calibrate':
+        return await calibrateCommand(rest, app, io);
+      case 'monitor': {
+        const health = rest[0] ? [await app.monitor.health(rest[0])] : await app.monitor.overview();
+        for (const h of health) io.out(formatHealth(h));
+        return health.some((h) => h.status === 'alert') ? ExitCode.regression : ExitCode.ok;
+      }
       case 'compare': {
         const runId = rest[0];
         if (!runId) return usage(io, 'Falta <runId>');
@@ -53,9 +66,14 @@ export async function runCli(argv: readonly string[], app: AppServices, io: CliI
         return report.verdict === 'pass' ? ExitCode.ok : ExitCode.regression;
       }
       case 'baseline': {
-        const runId = rest[0];
+        const { values, positionals } = parseArgs({
+          args: rest,
+          allowPositionals: true,
+          options: { force: { type: 'boolean', default: false } },
+        });
+        const runId = positionals[0];
         if (!runId) return usage(io, 'Falta <runId>');
-        const run = await app.promoteBaseline.execute(runId);
+        const run = await app.promoteBaseline.execute(runId, { force: values.force });
         io.out(`Baseline de '${run.suite}' (${run.context.mode}) → ${run.id}`);
         return ExitCode.ok;
       }
@@ -106,6 +124,7 @@ async function runCommand(args: readonly string[], app: AppServices, io: CliIO):
     options: {
       variant: { type: 'string' },
       tags: { type: 'string' },
+      trials: { type: 'string' },
       'no-gate': { type: 'boolean', default: false },
       promote: { type: 'boolean', default: false },
       'report-md': { type: 'string' },
@@ -115,6 +134,8 @@ async function runCommand(args: readonly string[], app: AppServices, io: CliIO):
   });
   const suite = positionals[0];
   if (!suite) return usage(io, 'Falta <suite>');
+  const trials = values.trials === undefined ? undefined : Number(values.trials);
+  if (trials !== undefined && !Number.isInteger(trials)) return usage(io, '--trials debe ser un entero');
 
   io.out(
     `▶ Ejecutando suite '${suite}' en modo ${app.mode}${values.variant ? ` (variante ${values.variant})` : ''}`,
@@ -122,6 +143,7 @@ async function runCommand(args: readonly string[], app: AppServices, io: CliIO):
   const run = await app.runSuite.execute(suite, {
     ...(values.variant && { variant: values.variant }),
     ...(values.tags && { tags: values.tags.split(',').map((t) => t.trim()) }),
+    ...(trials !== undefined && { trials }),
     onCaseFinished: (r, done, total) => {
       io.out(formatCaseLine(r, done, total));
     },
@@ -143,4 +165,20 @@ async function runCommand(args: readonly string[], app: AppServices, io: CliIO):
     io.out(`★ Nuevo baseline: ${run.id}`);
   }
   return report.verdict === 'fail' && !values['no-gate'] ? ExitCode.regression : ExitCode.ok;
+}
+
+async function calibrateCommand(args: readonly string[], app: AppServices, io: CliIO): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    options: { 'report-md': { type: 'string' }, json: { type: 'string' } },
+  });
+  const suite = positionals[0];
+  if (!suite) return usage(io, 'Falta <suite>');
+  io.out(`▶ Calibrando el juez de '${suite}' en modo ${app.mode}`);
+  const report = await app.calibrateJudge.execute(suite);
+  io.out(formatCalibration(report));
+  if (values['report-md']) await writeOut(values['report-md'], renderCalibrationMarkdown(report));
+  if (values.json) await writeOut(values.json, `${JSON.stringify(report, null, 2)}\n`);
+  return report.verdict === 'pass' ? ExitCode.ok : ExitCode.regression;
 }

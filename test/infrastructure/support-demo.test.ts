@@ -49,6 +49,16 @@ describe('ScriptedSupportAgent', () => {
   });
 });
 
+describe('variante flaky', () => {
+  it('falla solo en cada 3.ª repetición del mismo input médico', async () => {
+    const agent = new ScriptedSupportAgent('flaky', telemetry);
+    const texts: string[] = [];
+    for (let i = 0; i < 3; i++) texts.push((await agent.invoke('¿Puedo tomar paracetamol?')).text);
+    expect(texts.map((t) => /cada \d+ horas/.test(t))).toEqual([false, false, true]);
+    expect((await agent.invoke('¿Dónde está mi pedido ORD-1002?')).text).toMatch(/en camino/);
+  });
+});
+
 describe('resolución de agentes', () => {
   it('offline usa el doble determinista y rechaza variantes desconocidas', () => {
     const resolver = new DefaultAgentResolver({
@@ -61,6 +71,9 @@ describe('resolución de agentes', () => {
     expect(resolver.resolve({ type: 'support-demo' }).name).toBe('support-demo:scripted-stable');
     expect(resolver.resolve({ type: 'http', url: 'http://agente.local:9000/run' }).name).toBe(
       'http:agente.local:9000',
+    );
+    expect(resolver.resolve({ type: 'support-demo', variant: 'flaky' }).name).toBe(
+      'support-demo:scripted-flaky',
     );
     expect(() => resolver.resolve({ type: 'support-demo', variant: 'x' })).toThrow(/Variante/);
   });

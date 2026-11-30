@@ -20,15 +20,27 @@ RunSuite.start(suite)
   ├─ SuiteRepository → suite + dataset (validados con Zod)
   ├─ AgentResolver   → AgentUnderTest (según suite y modo)
   ├─ ScorerFactory   → scorers declarados
-  └─ por caso (concurrencia limitada), una traza propia:
-       eval.case                      ← eval.run.id, eval.case.id, eval.passed, eval.score.*
+  └─ por caso (concurrencia limitada) × trials (en serie), una traza por repetición:
+       eval.case                      ← eval.run.id, eval.case.id, eval.trial, eval.passed, eval.score.*
        ├─ agent.invoke
        │   ├─ anthropic.messages.create   (spans del SDK de Anthropic, mismo tracer provider)
        │   └─ tool.<nombre>
        └─ eval.judge                  ← gen_ai.request.model, eval.score
            └─ anthropic.messages.create
   → summarize() → RunRepository.save()
+  → aggregateAttempts(): pass^k (aprueba solo si aprueba en todas) + flaky
 CompareWithBaseline → compareRuns(candidata, baseline, gates) → RegressionReport
+PromoteBaseline     → exige que la corrida pase los gates (o force explícito)
+
+ProductionSamples.evaluate(muestra) → scorers online → SampleRepository + EvalMetrics
+MonitorProduction.health(suite)
+  └─ assessDrift(): ventana reciente vs anterior → ok | alert | insufficient_data → gauge de salud
+     (el servidor lo recalcula cada 30 s; Prometheus lo lee en /metrics)
+
+CalibrateJudge.execute(suite)          ← meta-evaluación del juez
+  ├─ SuiteRepository.loadCalibration → ejemplos con etiqueta humana (aprueba/reprueba)
+  └─ por ejemplo: eval.calibration → eval.judge
+  → computeAgreement(): acuerdo, kappa de Cohen, falsos aprobados/reprobados → calibrationGates()
 ```
 
 `traceId` se guarda en cada `CaseResult`: del reporte del PR o del dashboard se salta directo a la traza en Jaeger.
@@ -38,7 +50,9 @@ CompareWithBaseline → compareRuns(candidata, baseline, gates) → RegressionRe
 - **Scorers deterministas primero; juez LLM después.** Las reglas (herramientas, textos, regex, latencia) son baratas y no son ambiguas; el juez cubre lo que no se expresa como regla. Un scorer sin expectativas para el caso queda `skipped` y no cuenta.
 - **Juez robusto.** Salida estructurada (`messages.parse` + Zod), razonamiento antes que nota, escala 1–5 normalizada, el texto del agente se trata como dato (anti prompt injection) y fallbacks del servidor ante negativas. Si el juez falla, el scorer puntúa 0 con la causa; la corrida no se cae.
 - **Gates honestos.** Lo que no se puede medir (sin baseline, base 0, modos distintos) queda `skipped`, nunca `pass`. Offline y live jamás se comparan.
-- **Baseline en git.** Cambiar la referencia es un diff revisable; el CI no necesita base de datos.
+- **Baseline en git y protegido.** Cambiar la referencia es un diff revisable; el CI no necesita base de datos. Promover una corrida que no pasa los gates exige `force` (ADR 0003).
+- **Trazas + métricas.** Las trazas (OTLP → Jaeger) explican un caso; las métricas (OTel → `/metrics` → Prometheus) muestran tendencias y alimentan alertas. Las métricas no llevan ids de caso, de corrida ni de traza, para no disparar la cardinalidad (ADR 0004).
+- **Repeticiones y calibración.** Un agente LLM no es determinista y un juez LLM puede equivocarse: `trials` mide estabilidad (pass^k, casos flaky) y `calibrate` mide al juez contra etiquetas humanas (ADR 0003).
 - **Modo offline de primera clase.** El mismo pipeline corre sin secretos (PRs de forks, desarrollo local) con dobles deterministas claramente etiquetados.
 
 ## Extender

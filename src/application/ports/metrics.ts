@@ -1,0 +1,33 @@
+import type { HealthStatus } from '../../domain/production/drift.js';
+import type { RunMode } from '../../domain/run/eval-run.js';
+import type { Score } from '../../domain/scoring/score.js';
+
+/**
+ * Métricas agregadas (complementan las trazas): series temporales baratas para dashboards y
+ * alertas en Prometheus/Grafana. Las trazas responden "por qué falló este caso"; las métricas,
+ * "desde cuándo y cuánto empeoró".
+ */
+export interface EvalMetrics {
+  attemptFinished(e: {
+    readonly suite: string;
+    readonly mode: RunMode;
+    readonly result: 'pass' | 'fail' | 'error';
+    readonly latencyMs: number;
+    readonly costUsd: number;
+    readonly scores: readonly Score[];
+  }): void;
+  runFinished(e: { readonly suite: string; readonly mode: RunMode; readonly passRate: number }): void;
+  onlineSampleEvaluated(e: {
+    readonly suite: string;
+    readonly passed: boolean;
+    readonly scores: readonly Score[];
+  }): void;
+  productionHealth(e: { readonly suite: string; readonly status: HealthStatus }): void;
+}
+
+export const noopMetrics: EvalMetrics = {
+  attemptFinished: () => undefined,
+  runFinished: () => undefined,
+  onlineSampleEvaluated: () => undefined,
+  productionHealth: () => undefined,
+};

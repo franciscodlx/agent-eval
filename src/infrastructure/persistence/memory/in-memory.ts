@@ -4,6 +4,7 @@ import type {
   SampleRepository,
   SuiteRepository,
 } from '../../../application/ports/repositories.js';
+import type { CalibrationExample } from '../../../domain/calibration/calibration.js';
 import { createDataset, type Dataset, type EvalCase } from '../../../domain/dataset/eval-case.js';
 import type { ProductionSample } from '../../../domain/production/production-sample.js';
 import type { EvalRun, RunMode } from '../../../domain/run/eval-run.js';
@@ -47,6 +48,7 @@ export class InMemorySuiteRepository implements SuiteRepository {
   constructor(
     private readonly suites: readonly SuiteDefinition[],
     datasets: Record<string, readonly EvalCase[]>,
+    private readonly calibration: Record<string, readonly CalibrationExample[]> = {},
   ) {
     for (const [name, list] of Object.entries(datasets)) this.cases.set(name, [...list]);
   }
@@ -64,6 +66,9 @@ export class InMemorySuiteRepository implements SuiteRepository {
     this.cases.set(suite.dataset, [...(this.cases.get(suite.dataset) ?? []), evalCase]);
     return Promise.resolve();
   }
+  loadCalibration(suite: SuiteDefinition): Promise<CalibrationExample[]> {
+    return Promise.resolve([...(this.calibration[suite.calibration?.dataset ?? ''] ?? [])]);
+  }
 }
 
 export class InMemorySampleRepository implements SampleRepository {
@@ -79,6 +84,7 @@ export class InMemorySampleRepository implements SampleRepository {
     return Promise.resolve(
       [...this.samples.values()]
         .filter((s) => filter.suite === undefined || s.suite === filter.suite)
+        .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
         .slice(0, filter.limit ?? 100),
     );
   }

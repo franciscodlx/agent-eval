@@ -9,6 +9,10 @@ import { ClaudeSupportAgent, type Effort } from './support-demo/claude-support-a
 import { REGRESSED_SYSTEM_PROMPT, SUPPORT_SYSTEM_PROMPT } from './support-demo/system-prompt.js';
 import { ScriptedSupportAgent } from './support-demo/scripted-support-agent.js';
 
+const VARIANTS = ['stable', 'regressed', 'flaky'] as const;
+type Variant = (typeof VARIANTS)[number];
+const isVariant = (v: string): v is Variant => (VARIANTS as readonly string[]).includes(v);
+
 export interface AgentResolverConfig {
   readonly mode: RunMode;
   readonly client: Anthropic | null;
@@ -27,11 +31,15 @@ export class DefaultAgentResolver implements AgentResolver {
       case 'support-demo': {
         const { mode, client, model, effort, telemetry } = this.config;
         const variant = spec.variant ?? 'stable';
-        if (variant !== 'stable' && variant !== 'regressed') {
-          throw new DomainError(`Variante desconocida: ${variant}`, 'invalid_variant');
+        if (!isVariant(variant)) {
+          throw new DomainError(
+            `Variante desconocida: ${variant} (usa ${VARIANTS.join(', ')})`,
+            'invalid_variant',
+          );
         }
         if (mode === 'live' && client) {
-          const prompt = variant === 'stable' ? SUPPORT_SYSTEM_PROMPT : REGRESSED_SYSTEM_PROMPT;
+          // En live no hace falta simular inestabilidad: el modelo real ya es no determinista.
+          const prompt = variant === 'regressed' ? REGRESSED_SYSTEM_PROMPT : SUPPORT_SYSTEM_PROMPT;
           return new ClaudeSupportAgent(client, model, effort, prompt, variant, telemetry);
         }
         return new ScriptedSupportAgent(variant, telemetry);

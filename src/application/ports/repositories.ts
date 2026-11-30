@@ -1,3 +1,4 @@
+import type { CalibrationExample } from '../../domain/calibration/calibration.js';
 import type { EvalCase, Dataset } from '../../domain/dataset/eval-case.js';
 import type { ProductionSample } from '../../domain/production/production-sample.js';
 import type { EvalRun, RunMode } from '../../domain/run/eval-run.js';
@@ -21,6 +22,8 @@ export interface SuiteRepository {
   get(name: string): Promise<SuiteDefinition>;
   loadDataset(suite: SuiteDefinition): Promise<Dataset>;
   appendCase(suite: SuiteDefinition, evalCase: EvalCase): Promise<void>;
+  /** Ejemplos etiquetados por humanos (`suite.calibration.dataset`). */
+  loadCalibration(suite: SuiteDefinition): Promise<CalibrationExample[]>;
 }
 
 export interface SampleRepository {

@@ -2,16 +2,9 @@ import type { EvalRun, RunSummary } from '../run/eval-run.js';
 import { pctChange, round } from '../shared/stats.js';
 import type { RegressionGates } from '../suite/suite.js';
 import { DomainError } from '../shared/errors.js';
+import { verdictOf, type GateResult, type GateStatus } from '../shared/gate.js';
 
-export type GateStatus = 'pass' | 'fail' | 'skipped';
-
-export interface GateResult {
-  readonly gate: string;
-  readonly status: GateStatus;
-  readonly actual: number | null;
-  readonly limit: number;
-  readonly message: string;
-}
+export type { GateResult, GateStatus } from '../shared/gate.js';
 
 export interface CaseDiff {
   readonly caseId: string;
@@ -48,6 +41,8 @@ function diffCases(baseline: EvalRun, candidate: EvalRun): CaseDiff[] {
   for (const caseId of before.keys()) if (!after.has(caseId)) diffs.push({ caseId, change: 'removed' });
   return diffs;
 }
+
+const costPerAttempt = (s: RunSummary): number => (s.attempts > 0 ? s.totalCostUsd / s.attempts : 0);
 
 /** Gate "menor o igual que el límite". Con `actual` null (sin baseline o no comparable) se omite. */
 function upperBound(
@@ -139,14 +134,37 @@ export function compareRuns(
       '%',
     ),
   );
+  // Costo por ejecución del agente: correr con más repeticiones no es una regresión de costo.
   results.push(
     ...upperBound(
       'cost_increase',
-      comparable ? pctChange(comparable.totalCostUsd, cand.totalCostUsd) : null,
+      comparable ? pctChange(costPerAttempt(comparable), costPerAttempt(cand)) : null,
       gates.maxCostIncreasePct,
       '%',
     ),
   );
+
+  if (gates.maxFlakyCases !== undefined) {
+    results.push(
+      ...(cand.trials < 2
+        ? [
+            {
+              gate: 'flaky_cases',
+              status: 'skipped' as const,
+              actual: null,
+              limit: gates.maxFlakyCases,
+              message: 'requiere trials ≥ 2',
+            },
+          ]
+        : upperBound('flaky_cases', cand.flaky, gates.maxFlakyCases, '')),
+    );
+  }
+  if (comparable && comparable.trials !== cand.trials) {
+    warnings.push(
+      `Baseline con ${comparable.trials} repetición(es) por caso y candidata con ${cand.trials}: ` +
+        'el pass rate pass^k es más estricto con más repeticiones.',
+    );
+  }
 
   if (!baseline) warnings.push('No hay baseline: solo se evalúan gates absolutos.');
   if (cand.errored > 0) warnings.push(`${cand.errored} caso(s) terminaron con error.`);
@@ -155,7 +173,7 @@ export function compareRuns(
     suite: candidate.suite,
     candidateRunId: candidate.id,
     baselineRunId: baseline?.id ?? null,
-    verdict: results.some((g) => g.status === 'fail') ? 'fail' : 'pass',
+    verdict: verdictOf(results),
     gates: results,
     caseDiffs,
     warnings,

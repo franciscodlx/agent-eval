@@ -1,8 +1,11 @@
 import type { EvalCase } from '../../domain/dataset/eval-case.js';
 import { filterByTags } from '../../domain/dataset/eval-case.js';
+import { DomainError } from '../../domain/shared/errors.js';
 import {
+  aggregateAttempts,
   isCasePassed,
   summarize,
+  type CaseAttempt,
   type CaseResult,
   type EvalRun,
   type RunMode,
@@ -10,6 +13,7 @@ import {
 import type { Score } from '../../domain/scoring/score.js';
 import type { AgentResolver, AgentUnderTest } from '../ports/agent.js';
 import type { Judge } from '../ports/judge.js';
+import type { EvalMetrics } from '../ports/metrics.js';
 import type { RunRepository, SuiteRepository } from '../ports/repositories.js';
 import type { Clock, IdGenerator, Logger, SourceInfo } from '../ports/system.js';
 import type { Telemetry } from '../ports/telemetry.js';
@@ -21,6 +25,8 @@ export interface RunSuiteOptions {
   /** Sobrescribe la variante del agente declarada en la suite (útil para A/B o demos). */
   readonly variant?: string;
   readonly tags?: readonly string[];
+  /** Sobrescribe `trials` de la suite: repeticiones por caso para medir estabilidad. */
+  readonly trials?: number;
   readonly onCaseFinished?: (result: CaseResult, done: number, total: number) => void;
 }
 
@@ -42,9 +48,11 @@ export interface RunSuiteDeps {
   readonly mode: RunMode;
   readonly source: SourceInfo;
   readonly caseTimeoutMs: number;
+  readonly metrics: EvalMetrics;
 }
 
 const OUTPUT_ATTR_MAX = 4_000;
+const MAX_TRIALS = 10;
 
 /**
  * Caso de uso central: ejecuta cada caso del dataset contra el agente, lo puntúa con todos
@@ -70,6 +78,10 @@ export class RunSuite {
     const agent = agents.resolve(agentSpec);
     const suiteScorers = scorers.buildAll(suite.scorers);
     const usesJudge = suite.scorers.some((s) => s.type === 'llm_judge');
+    const trials = options.trials ?? suite.trials ?? 1;
+    if (!Number.isInteger(trials) || trials < 1 || trials > MAX_TRIALS) {
+      throw new DomainError(`trials debe ser un entero entre 1 y ${MAX_TRIALS}`, 'invalid_trials');
+    }
 
     const initial: EvalRun = {
       id: ids.next('run'),
@@ -90,6 +102,7 @@ export class RunSuite {
       runId: initial.id,
       suite: suite.name,
       cases: dataset.cases.length,
+      trials,
       mode,
     });
 
@@ -97,7 +110,21 @@ export class RunSuite {
       try {
         let done = 0;
         const results = await mapWithConcurrency(dataset.cases, suite.concurrency ?? 4, async (c) => {
-          const result = await this.runCase(initial, agent, suiteScorers, c);
+          // Repeticiones en serie dentro del caso: la concurrencia se reparte entre casos.
+          const attempts: CaseAttempt[] = [];
+          for (let trial = 1; trial <= trials; trial++) {
+            const attempt = await this.runAttempt(initial, agent, suiteScorers, c, trial);
+            this.deps.metrics.attemptFinished({
+              suite: suite.name,
+              mode,
+              result: attempt.error !== undefined ? 'error' : attempt.passed ? 'pass' : 'fail',
+              latencyMs: attempt.latencyMs,
+              costUsd: attempt.output?.costUsd ?? 0,
+              scores: attempt.scores,
+            });
+            attempts.push(attempt);
+          }
+          const result = aggregateAttempts({ caseId: c.id, input: c.input, tags: c.tags ?? [] }, attempts);
           options.onCaseFinished?.(result, ++done, dataset.cases.length);
           return result;
         });
@@ -109,6 +136,7 @@ export class RunSuite {
           summary: summarize(results),
         };
         await runs.save(finished);
+        this.deps.metrics.runFinished({ suite: suite.name, mode, passRate: finished.summary?.passRate ?? 0 });
         logger.info('corrida completada', { runId: finished.id, passRate: finished.summary?.passRate });
         return finished;
       } catch (error) {
@@ -127,12 +155,13 @@ export class RunSuite {
     return { runId: initial.id, completion };
   }
 
-  private runCase(
+  private runAttempt(
     run: EvalRun,
     agent: AgentUnderTest,
     scorers: readonly Scorer[],
     c: EvalCase,
-  ): Promise<CaseResult> {
+    trial: number,
+  ): Promise<CaseAttempt> {
     const { telemetry, clock, caseTimeoutMs } = this.deps;
     return telemetry.rootSpan(
       'eval.case',
@@ -140,12 +169,13 @@ export class RunSuite {
         'eval.run.id': run.id,
         'eval.suite': run.suite,
         'eval.case.id': c.id,
+        'eval.trial': trial,
         'eval.mode': run.context.mode,
         'eval.agent': agent.name,
         'eval.input': telemetry.captureContent ? c.input : undefined,
       },
       async (span) => {
-        const base = { caseId: c.id, input: c.input, tags: c.tags ?? [], traceId: span.traceId };
+        const base = { traceId: span.traceId };
         const t0 = clock.now().getTime();
         try {
           const output = await telemetry.span('agent.invoke', { 'eval.agent': agent.name }, () =>

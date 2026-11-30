@@ -1,0 +1,29 @@
+# Alertas de ejemplo sobre las métricas de agent-evals. Ajusta umbrales y ventanas a tu tráfico.
+groups:
+  - name: agent-evals
+    rules:
+      # Señal calculada por la plataforma (drift ventana reciente vs anterior, ver suite `monitoring:`).
+      - alert: AgentProductionDrift
+        expr: agent_evals_production_health == 1
+        for: 1m
+        labels: { severity: page }
+        annotations:
+          summary: 'Drift de calidad del agente en producción ({{ $labels.suite }})'
+          description: 'La ventana reciente de muestras evaluadas online empeoró. Revisar el dashboard y las trazas.'
+
+      # Alternativa calculada en Prometheus a partir de los contadores crudos.
+      - alert: AgentOnlinePassRateLow
+        expr: |
+          sum by (suite) (rate(agent_evals_online_samples_total{result="pass"}[15m]))
+            / sum by (suite) (rate(agent_evals_online_samples_total[15m])) < 0.9
+        for: 5m
+        labels: { severity: ticket }
+        annotations:
+          summary: 'Pass rate online < 90% en 15 min ({{ $labels.suite }})'
+
+      # La última corrida de evals (p. ej. nightly en live) quedó por debajo del umbral.
+      - alert: AgentEvalPassRateLow
+        expr: agent_evals_run_pass_rate < 0.85
+        labels: { severity: ticket }
+        annotations:
+          summary: 'Última corrida de evals de {{ $labels.suite }} ({{ $labels.mode }}) con pass rate < 85%'

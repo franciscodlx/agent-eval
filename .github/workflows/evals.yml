@@ -1,6 +1,7 @@
 # Gate de calidad del agente. Bloquea el PR si hay regresión frente al baseline versionado.
 #  - Sin secreto ANTHROPIC_API_KEY: modo offline (determinista, gratis) contra evals/baselines/*.offline.json
-#  - Con el secreto: modo live (Claude real + LLM-as-judge) contra evals/baselines/*.live.json
+#  - Con el secreto: modo live (Claude real + LLM-as-judge) contra evals/baselines/*.live.json,
+#    y antes se calibra el juez contra etiquetas humanas (si el juez no es confiable, los gates tampoco).
 name: evals
 
 on:
@@ -8,6 +9,10 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      trials:
+        description: Repeticiones por caso (≥ 2 detecta casos flaky; multiplica el costo en live)
+        default: '1'
 
 concurrency:
   group: evals-${{ github.ref }}
@@ -49,15 +54,29 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
 
+      # Solo en live: en offline se calibraría el juez heurístico, que no es lo que se quiere medir.
+      - name: Calibrar el juez contra etiquetas humanas
+        id: calibrate
+        if: env.ANTHROPIC_API_KEY != ''
+        run: pnpm evals:ci calibrate support-agent --report-md reports/calibration.md --json reports/calibration.json
+
+      # Aunque la calibración falle, se corren las evals para tener el reporte completo en el PR;
+      # el job ya quedó en rojo por la calibración.
       - name: Ejecutar evals y aplicar gates
         id: evals
+        if: success() || steps.calibrate.outcome == 'failure'
+        env:
+          TRIALS: ${{ inputs.trials || '1' }}
         run: |
-          pnpm evals:ci run support-agent \
+          pnpm evals:ci run support-agent --trials "$TRIALS" \
             --report-md reports/evals.md --junit reports/junit.xml --json reports/run.json
 
       - name: Resumen en el job
         if: always()
-        run: test -f reports/evals.md && cat reports/evals.md >> "$GITHUB_STEP_SUMMARY" || true
+        run: |
+          for f in reports/calibration.md reports/evals.md; do
+            if [ -f "$f" ]; then cat "$f" >> "$GITHUB_STEP_SUMMARY"; fi
+          done
 
       - name: Comentar en el PR
         if: always() && github.event_name == 'pull_request' && hashFiles('reports/evals.md') != ''

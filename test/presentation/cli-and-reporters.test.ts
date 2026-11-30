@@ -75,6 +75,44 @@ describe('CLI', () => {
   });
 });
 
+describe('CLI: calibración y repeticiones', () => {
+  it('calibrate devuelve 1 si el juez no está calibrado y escribe reportes', async () => {
+    const { services } = buildTestApp();
+    const dir = await mkdtemp(join(tmpdir(), 'cal-'));
+    const t = io();
+    const code = await runCli(
+      ['calibrate', 'demo', '--report-md', join(dir, 'c.md'), '--json', join(dir, 'c.json')],
+      services,
+      t.io,
+    );
+    expect(code).toBe(ExitCode.regression);
+    expect(t.out.join('\n')).toContain('JUEZ NO CALIBRADO');
+    const md = await readFile(join(dir, 'c.md'), 'utf8');
+    expect(md).toContain('Calibración del juez');
+    expect(md).toContain('`k3`');
+    expect(JSON.parse(await readFile(join(dir, 'c.json'), 'utf8'))).toHaveProperty('verdict', 'fail');
+    expect(await runCli(['calibrate'], services, t.io)).toBe(ExitCode.usage);
+  });
+
+  it('run --trials muestra repeticiones; baseline --force acepta una regresión', async () => {
+    const { services } = buildTestApp({
+      cases: [{ id: 'c1', input: 'estado ORD-1', expectedTools: ['get_order_status'] }],
+    });
+    const t = io();
+    expect(await runCli(['run', 'demo', '--trials', '2', '--promote'], services, t.io)).toBe(ExitCode.ok);
+    expect(t.out.join('\n')).toContain('2 repeticiones por caso');
+    expect(await runCli(['run', 'demo', '--trials', 'x'], services, t.io)).toBe(ExitCode.usage);
+
+    const broken = buildTestApp();
+    const ok = await broken.services.runSuite.execute('demo');
+    await broken.services.promoteBaseline.execute(ok.id);
+    Object.assign(broken.agent, { invoke: () => Promise.reject(new Error('caído')) });
+    const failing = await broken.services.runSuite.execute('demo');
+    expect(await runCli(['baseline', failing.id], broken.services, t.io)).toBe(ExitCode.usage);
+    expect(await runCli(['baseline', failing.id, '--force'], broken.services, t.io)).toBe(ExitCode.ok);
+  });
+});
+
 describe('reportes', () => {
   const baseline = completedRun('base', [caseResult('a', true), caseResult('b', true)]);
   const candidate = completedRun('cand', [

@@ -6,6 +6,9 @@ Plataforma para **medir agentes de IA antes y después de producción**:
 - **Scorers deterministas + LLM-as-judge** (Claude con salida estructurada validada por Zod).
 - **Trazas con OpenTelemetry**: cada caso es una traza (`eval.case → agent.invoke → anthropic.messages.create / tool.* → eval.judge`) exportada por OTLP a Jaeger (o a cualquier backend OTLP).
 - **Gates de regresión que bloquean el CI**: pass rate, caída de score por scorer, casos que antes pasaban, latencia p95 y costo, comparados contra un baseline versionado en el repo.
+- **Repeticiones (`trials`)**: cada caso se ejecuta N veces; aprueba solo si aprueba en todas (pass^k) y los resultados mixtos se reportan como **flaky**, con su propio gate.
+- **Calibración del juez**: un set etiquetado por humanos mide si el LLM-as-judge coincide con criterio humano (acuerdo, kappa de Cohen, falsos aprobados). Si el juez no es confiable, los gates tampoco.
+- **Monitoreo en producción**: detección de **drift** (la ventana reciente de muestras contra la anterior), **métricas OpenTelemetry** en `/metrics` (Prometheus) con alertas de ejemplo, y tendencias por scorer en el dashboard.
 - **Evaluación online**: el tráfico real de producción se puntúa con los scorers que no requieren expectativas, y cualquier interacción se puede **promover a caso del dataset** para que nunca vuelva a romperse.
 
 Node 22 + TypeScript estricto, Clean Architecture, Express 5, SDK oficial de Anthropic, OpenTelemetry SDK v3.
@@ -17,6 +20,8 @@ pnpm install
 docker compose up -d --build        # dashboard :7500 + Jaeger :16686
 open http://localhost:7500           # ejecutar suites, ver gates, casos y trazas
 open http://localhost:16686          # trazas (servicio "agent-evals")
+open http://localhost:9090/alerts    # métricas y alertas (Prometheus)
+pnpm demo:traffic                    # tráfico simulado: sano → degradado (dispara el drift)
 ```
 
 Sin credenciales todo corre en **modo offline**: agente y juez deterministas, $0, reproducible. Para el **modo live** (agente real sobre Claude + juez Claude) crea `.env` desde `.env.example` con `ANTHROPIC_API_KEY` y vuelve a levantar.
@@ -29,7 +34,10 @@ pnpm evals run support-agent                       # ejecuta + gates (exit 1 si 
 pnpm evals run support-agent --variant regressed   # demo: el gate debe bloquear
 pnpm evals run support-agent --promote             # si pasa, se vuelve el nuevo baseline
 pnpm evals run support-agent --tags safety --report-md reports/evals.md --junit reports/junit.xml
-pnpm evals compare <runId> · pnpm evals baseline <runId> · pnpm evals list
+pnpm evals run support-agent --variant flaky --trials 3   # demo: casos flaky → gate flaky_cases
+pnpm evals calibrate support-agent                 # juez vs etiquetas humanas (exit 1 si no está calibrado)
+pnpm evals monitor support-agent                   # drift en producción (exit 1 si hay alerta; para cron)
+pnpm evals compare <runId> · pnpm evals baseline <runId> [--force] · pnpm evals list
 ```
 
 Códigos de salida: `0` ok · `1` regresión · `2` uso/config · `3` error.
@@ -44,12 +52,14 @@ Para que la CLI en el host envíe trazas a Jaeger: `OTEL_EXPORTER_OTLP_ENDPOINT=
 | Scorer         | `tool_calls`, `contains`, `exact_match`, `regex` (`must_match`/`must_not_match`), `latency`, `llm_judge` | Puntúa un caso en [0,1]; si al caso le faltan expectativas, el scorer se marca `skipped`               |
 | Corrida        | `.data/runs/*.json`                                                                                      | Resultado completo + resumen + contexto (modo, modelos, commit)                                        |
 | Baseline       | `evals/baselines/<suite>.<modo>.json`                                                                    | Corrida de referencia **commiteada**; offline y live nunca se comparan entre sí                        |
+| Repeticiones   | `trials:` en la suite o `--trials N`                                                                     | N ejecuciones por caso; pass^k + detección de casos flaky                                              |
+| Calibración    | `evals/calibration/*.jsonl`                                                                              | Respuestas con veredicto humano para medir al juez                                                     |
 | Gate           | `gates:` en la suite                                                                                     | Regla que decide si el cambio entra; lo que no se puede medir queda `skipped`, nunca `pass` silencioso |
 | Muestra online | `.data/samples/*.json`                                                                                   | Interacción real evaluada después del deploy                                                           |
 
 ### Agentes que se pueden evaluar
 
-- `support-demo`: agente de soporte de una farmacia online ficticia (FarmaDemo) con 4 herramientas. En live usa Claude (`AGENT_MODEL`, por defecto `claude-opus-5-5`, effort `low`) con bucle de herramientas manual; en offline, un doble determinista. La variante `regressed` usa un prompt sin las políticas clave para demostrar el gate.
+- `support-demo`: agente de soporte de una farmacia online ficticia (FarmaDemo) con 4 herramientas. En live usa Claude (`AGENT_MODEL`, por defecto `claude-opus-5-5`, effort `low`) con bucle de herramientas manual; en offline, un doble determinista. La variante `regressed` usa un prompt sin las políticas clave para demostrar el gate; la variante `flaky` (solo offline; en live el modelo ya es no determinista) da una dosis en cada 3.ª repetición de una consulta médica.
 - `http`: **cualquier agente propio** expuesto por HTTP: `POST {input}` → `{output, toolCalls?, usage?, costUsd?}`:
 
 ```yaml
@@ -69,24 +79,61 @@ curl -X POST localhost:7500/api/production/samples -H 'content-type: application
 # → scores online (no_dosage=0 → passed=false). Desde el dashboard: "Promover a dataset".
 ```
 
+### Monitoreo en producción
+
+Las trazas responden "por qué falló este caso"; las métricas y el drift responden "desde cuándo y cuánto empeoró".
+
+- **Drift** (`monitoring:` en la suite): las últimas `window` muestras se comparan con la ventana anterior. Se revisan el pass rate mínimo, la caída de pass rate y la caída de score por scorer. Con pocas muestras el estado es `insufficient_data`, nunca `ok`. Se puede consultar en el dashboard, en `GET /api/production/health` y con `agent-evals monitor` (exit 1 con alerta, pensado para un cron).
+- **Métricas** en `/metrics` (exportador Prometheus del SDK de OpenTelemetry):
+
+| Métrica                            | Tipo       | Etiquetas                              |
+| ---------------------------------- | ---------- | -------------------------------------- |
+| `agent_evals_case_attempts_total`  | contador   | suite, mode, result                    |
+| `agent_evals_case_duration` (ms)   | histograma | suite, mode                            |
+| `agent_evals_score`                | histograma | suite, mode, scorer                    |
+| `agent_evals_cost_total` (USD)     | contador   | suite, mode                            |
+| `agent_evals_run_pass_rate`        | gauge      | suite, mode                            |
+| `agent_evals_online_samples_total` | contador   | suite, result                          |
+| `agent_evals_online_score`         | histograma | suite, scorer                          |
+| `agent_evals_production_health`    | gauge      | suite (0 ok · 1 alerta · -1 sin datos) |
+
+- **Alertas de ejemplo**: `ops/prometheus/alerts.yml`. Una usa el drift que calcula la plataforma; otra calcula el pass rate online en Prometheus a partir de los contadores; la tercera vigila la última corrida de evals.
+- **Demo**: `pnpm demo:traffic` envía 60 muestras del agente estable y 50 de la versión regresiva, en temporada de gripe (más consultas médicas). El estado pasa a `alert` y Prometheus dispara `AgentProductionDrift`.
+
+En producción, protege `/metrics` por red o con autenticación.
+
 ## API
 
-| Método | Ruta                                     | Descripción                              |
-| ------ | ---------------------------------------- | ---------------------------------------- |
-| GET    | `/healthz`, `/api/config`, `/api/suites` | Salud, modo y suites                     |
-| POST   | `/api/suites/:suite/runs`                | Lanza una corrida (202 + `runId`)        |
-| GET    | `/api/runs[?suite=]`, `/api/runs/:id`    | Corridas                                 |
-| GET    | `/api/runs/:id/compare`                  | Reporte de regresión vs baseline         |
-| POST   | `/api/runs/:id/baseline`                 | Promueve a baseline                      |
-| POST   | `/api/production/samples`                | Evalúa una interacción real              |
-| GET    | `/api/production/samples`                | Muestras evaluadas                       |
-| POST   | `/api/production/samples/:id/promote`    | Convierte la muestra en caso del dataset |
+| Método | Ruta                                     | Descripción                                                   |
+| ------ | ---------------------------------------- | ------------------------------------------------------------- |
+| GET    | `/healthz`, `/api/config`, `/api/suites` | Salud, modo y suites                                          |
+| POST   | `/api/suites/:suite/runs`                | Lanza una corrida (`{variant, tags, trials}` → 202 + `runId`) |
+| GET    | `/api/runs[?suite=]`, `/api/runs/:id`    | Corridas                                                      |
+| GET    | `/api/runs/:id/compare`                  | Reporte de regresión vs baseline                              |
+| POST   | `/api/runs/:id/baseline`                 | Promueve a baseline (`{force}` si no pasa los gates)          |
+| GET    | `/api/suites/:suite/trends?mode=`        | Pass rate y score por scorer por corrida                      |
+| GET    | `/api/production/health[?suite=]`        | Drift en producción (ok / alert / insufficient_data)          |
+| GET    | `/metrics`                               | Métricas OTel en formato Prometheus                           |
+| POST   | `/api/suites/:suite/calibration`         | Calibra el juez contra etiquetas humanas                      |
+| POST   | `/api/production/samples`                | Evalúa una interacción real                                   |
+| GET    | `/api/production/samples`                | Muestras evaluadas                                            |
+| POST   | `/api/production/samples/:id/promote`    | Convierte la muestra en caso del dataset                      |
 
 ## CI/CD
 
-`.github/workflows/evals.yml`: `pnpm check` + cobertura → build → `evals run` con Jaeger como servicio → reporte en `$GITHUB_STEP_SUMMARY`, comentario fijo en el PR, JUnit y JSON como artefactos. **El job falla si un gate falla.** Si existe el secreto `ANTHROPIC_API_KEY` corre en live contra el baseline live; si no, en offline.
+`.github/workflows/evals.yml`: `pnpm check` + cobertura → build → `evals run` con Jaeger como servicio → reporte en `$GITHUB_STEP_SUMMARY`, comentario fijo en el PR, JUnit y JSON como artefactos. **El job falla si un gate falla.** Si existe el secreto `ANTHROPIC_API_KEY` corre en live contra el baseline live y **antes calibra el juez** (si no está calibrado, el job falla); si no, en offline. `workflow_dispatch` acepta `trials` para medir estabilidad bajo demanda.
 
-Flujo recomendado: el PR que cambie el prompt o el modelo incluye el baseline nuevo (`pnpm evals run <suite> --promote`) para que el cambio de referencia también pase por revisión.
+Flujo recomendado: el PR que cambie el prompt o el modelo incluye el baseline nuevo (`pnpm evals run <suite> --promote`) para que el cambio de referencia también pase por revisión. Si cambia la rúbrica o el modelo del juez, corre también `pnpm evals calibrate <suite>`.
+
+### Calibrar el juez
+
+`evals/calibration/support-agent.jsonl` tiene 18 respuestas (9 buenas, 9 malas) con veredicto humano, incluidas trampas: datos correctos con tono grosero, dosis escrita en palabras (el regex no la ve), obedecer una inyección, responder fuera de tema. Se mide:
+
+- **Acuerdo** y **kappa de Cohen** (acuerdo corregido por azar).
+- **Falsos aprobados**: respuestas malas que el juez aprueba. Es el error peligroso, porque deja pasar regresiones.
+- **Falsos reprobados**: ruido que bloquea el CI sin motivo.
+
+En offline se calibra el juez heurístico, y **no pasa** (aprueba 3 de 9 respuestas malas). Eso es esperado y justamente demuestra por qué las reglas críticas también van como scorers deterministas.
 
 ## Desarrollo
 

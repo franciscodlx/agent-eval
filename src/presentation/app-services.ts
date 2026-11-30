@@ -1,4 +1,6 @@
 import type { RunMode } from '../domain/run/eval-run.js';
+import type { CalibrateJudge } from '../application/use-cases/calibrate-judge.js';
+import type { MonitorProduction } from '../application/use-cases/monitor-production.js';
 import type { CompareWithBaseline } from '../application/use-cases/compare-with-baseline.js';
 import type { ProductionSamples } from '../application/use-cases/production-samples.js';
 import type { PromoteBaseline } from '../application/use-cases/promote-baseline.js';
@@ -13,6 +15,8 @@ export interface AppServices {
   readonly promoteBaseline: PromoteBaseline;
   readonly queries: QueryRuns;
   readonly samples: ProductionSamples;
+  readonly calibrateJudge: CalibrateJudge;
+  readonly monitor: MonitorProduction;
   /** URL de la UI de trazas (Jaeger) para un traceId, si está configurada. */
   readonly traceUrl?: (traceId: string) => string;
 }

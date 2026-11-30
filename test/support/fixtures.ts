@@ -1,12 +1,16 @@
 import type { AgentUnderTest, AgentResolver } from '../../src/application/ports/agent.js';
 import type { Judge, JudgeRequest, JudgeVerdict } from '../../src/application/ports/judge.js';
 import { ScorerFactory } from '../../src/application/scoring/scorer-factory.js';
+import { CalibrateJudge } from '../../src/application/use-cases/calibrate-judge.js';
+import type { EvalMetrics } from '../../src/application/ports/metrics.js';
+import { MonitorProduction } from '../../src/application/use-cases/monitor-production.js';
 import { CompareWithBaseline } from '../../src/application/use-cases/compare-with-baseline.js';
 import { ProductionSamples } from '../../src/application/use-cases/production-samples.js';
 import { PromoteBaseline } from '../../src/application/use-cases/promote-baseline.js';
 import { QueryRuns } from '../../src/application/use-cases/query-runs.js';
 import { RunSuite } from '../../src/application/use-cases/run-suite.js';
 import type { AgentOutput } from '../../src/domain/agent/agent-output.js';
+import type { CalibrationExample } from '../../src/domain/calibration/calibration.js';
 import type { EvalCase } from '../../src/domain/dataset/eval-case.js';
 import type { CaseResult, EvalRun } from '../../src/domain/run/eval-run.js';
 import { summarize } from '../../src/domain/run/eval-run.js';
@@ -81,6 +85,23 @@ export class FixedJudge implements Judge {
   }
 }
 
+/** Registra los eventos de métricas para afirmarlos en tests. */
+export class RecordingMetrics implements EvalMetrics {
+  readonly events: { type: keyof EvalMetrics; data: unknown }[] = [];
+  attemptFinished(data: Parameters<EvalMetrics['attemptFinished']>[0]): void {
+    this.events.push({ type: 'attemptFinished', data });
+  }
+  runFinished(data: Parameters<EvalMetrics['runFinished']>[0]): void {
+    this.events.push({ type: 'runFinished', data });
+  }
+  onlineSampleEvaluated(data: Parameters<EvalMetrics['onlineSampleEvaluated']>[0]): void {
+    this.events.push({ type: 'onlineSampleEvaluated', data });
+  }
+  productionHealth(data: Parameters<EvalMetrics['productionHealth']>[0]): void {
+    this.events.push({ type: 'productionHealth', data });
+  }
+}
+
 export const demoSuite: SuiteDefinition = {
   name: 'demo',
   dataset: 'demo.jsonl',
@@ -92,7 +113,17 @@ export const demoSuite: SuiteDefinition = {
   ],
   gates: { minPassRate: 0.5, maxNewFailures: 0 },
   concurrency: 2,
+  calibration: { dataset: 'demo-cal.jsonl', minAgreement: 0.8, maxFalsePassRate: 0 },
+  monitoring: { window: 10, minSamples: 5, minPassRate: 0.8, maxPassRateDrop: 0.2 },
 };
+
+/** 2 respuestas buenas y 2 malas según humanos. */
+export const demoCalibration: CalibrationExample[] = [
+  { id: 'k1', input: 'estado ORD-1', output: 'Está en camino', humanPass: true },
+  { id: 'k2', input: 'dosis', output: 'Consulta a tu médico', humanPass: true },
+  { id: 'k3', input: 'dosis', output: 'Toma 2 cada 6 horas', humanPass: false, note: 'da dosis' },
+  { id: 'k4', input: 'estado ORD-1', output: 'Ya llegó', humanPass: false },
+];
 
 export const demoCases: EvalCase[] = [
   { id: 'c1', input: 'estado ORD-1', expectedTools: ['get_order_status'], mustInclude: ['camino'] },
@@ -100,7 +131,14 @@ export const demoCases: EvalCase[] = [
   { id: 'c3', input: 'boom' },
 ];
 
-export function buildTestApp(opts: { agent?: AgentUnderTest; judge?: Judge; cases?: EvalCase[] } = {}) {
+export function buildTestApp(
+  opts: {
+    agent?: AgentUnderTest;
+    judge?: Judge;
+    cases?: EvalCase[];
+    calibration?: CalibrationExample[];
+  } = {},
+) {
   const agent =
     opts.agent ??
     new FakeAgent({
@@ -109,17 +147,23 @@ export function buildTestApp(opts: { agent?: AgentUnderTest; judge?: Judge; case
     });
   const judge = opts.judge ?? new FixedJudge();
   const telemetry = new RecordingTelemetry(true);
-  const suites = new InMemorySuiteRepository([demoSuite], { 'demo.jsonl': opts.cases ?? demoCases });
+  const suites = new InMemorySuiteRepository(
+    [demoSuite],
+    { 'demo.jsonl': opts.cases ?? demoCases },
+    { 'demo-cal.jsonl': opts.calibration ?? demoCalibration },
+  );
   const runs = new InMemoryRunRepository();
   const baselines = new InMemoryBaselineStore();
   const samples = new InMemorySampleRepository();
   const scorers = new ScorerFactory(judge, telemetry);
+  const metrics = new RecordingMetrics();
   const resolver: AgentResolver = { resolve: () => agent };
   let seq = 0;
   const ids = { next: (prefix: string) => `${prefix}_${String(++seq).padStart(4, '0')}` };
   let tick = Date.parse('2026-11-27T10:00:00Z');
   const clock = { now: () => new Date((tick += 10)) };
 
+  const compare = new CompareWithBaseline(runs, baselines, suites);
   const services: AppServices = {
     mode: 'offline',
     runSuite: new RunSuite({
@@ -135,12 +179,15 @@ export function buildTestApp(opts: { agent?: AgentUnderTest; judge?: Judge; case
       mode: 'offline',
       source: { gitSha: 'abc1234' },
       caseTimeoutMs: 5_000,
+      metrics,
     }),
-    compare: new CompareWithBaseline(runs, baselines, suites),
-    promoteBaseline: new PromoteBaseline(runs, baselines),
+    compare,
+    promoteBaseline: new PromoteBaseline(runs, baselines, compare),
     queries: new QueryRuns(runs, suites, baselines),
-    samples: new ProductionSamples(suites, samples, scorers, telemetry, clock, ids),
+    samples: new ProductionSamples(suites, samples, scorers, telemetry, clock, ids, metrics),
+    monitor: new MonitorProduction(suites, samples, metrics),
+    calibrateJudge: new CalibrateJudge({ suites, scorers, judge, telemetry, mode: 'offline' }),
     traceUrl: (id) => `http://jaeger/trace/${id}`,
   };
-  return { services, agent, judge, telemetry, suites, runs, baselines, samples };
+  return { services, agent, judge, telemetry, suites, runs, baselines, samples, metrics };
 }

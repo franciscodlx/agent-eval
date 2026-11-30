@@ -6,7 +6,11 @@ const state = { config: { mode: '…', traceUiUrl: null }, runs: [], suites: [],
 const api = async (path, init) => {
   const res = await fetch(path, { headers: { 'content-type': 'application/json' }, ...init });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.message ?? body.error ?? `HTTP ${res.status}`);
+  if (!res.ok) {
+    const error = new Error(body.message ?? body.error ?? `HTTP ${res.status}`);
+    error.code = body.error;
+    throw error;
+  }
   return body;
 };
 
@@ -69,6 +73,144 @@ function trend(values) {
   return svg;
 }
 
+const SERIES_COLORS = 5;
+
+/**
+ * Gráfico de líneas SVG en [0,1] (scores y pass rates). Cada serie usa un color de la paleta
+ * CSS (--series-N) y se acompaña de una leyenda con el último valor: el color nunca es el único
+ * canal de información.
+ */
+function lineChart(series, { threshold, label }) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 100 40');
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('class', 'chart');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', label);
+  const y = (v) => (38 - v * 36).toFixed(2);
+  const path = (attrs) => {
+    const el = document.createElementNS(ns, 'polyline');
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    el.setAttribute('fill', 'none');
+    el.setAttribute('vector-effect', 'non-scaling-stroke');
+    return el;
+  };
+  if (typeof threshold === 'number') {
+    svg.append(path({ points: `0,${y(threshold)} 100,${y(threshold)}`, class: 'threshold' }));
+  }
+  series.forEach((s, i) => {
+    if (s.values.length === 0) return;
+    const step = s.values.length > 1 ? 100 / (s.values.length - 1) : 0;
+    const pts = s.values.map((v, j) => `${(j * step).toFixed(2)},${y(v)}`).join(' ');
+    svg.append(path({ points: pts, class: `line series-${(i % SERIES_COLORS) + 1}` }));
+  });
+  const legend = h(
+    'ul',
+    { class: 'legend' },
+    ...series.map((s, i) =>
+      h(
+        'li',
+        {},
+        h('span', { class: `swatch series-${(i % SERIES_COLORS) + 1}`, 'aria-hidden': 'true' }),
+        `${s.label} `,
+        h('b', {}, s.format ? s.format(s.values.at(-1)) : (s.values.at(-1)?.toFixed(3) ?? '—')),
+      ),
+    ),
+    typeof threshold === 'number'
+      ? h(
+          'li',
+          { class: 'muted' },
+          h('span', { class: 'swatch threshold', 'aria-hidden': 'true' }),
+          `umbral ${pct(threshold)}`,
+        )
+      : null,
+  );
+  return h('figure', { class: 'chart-wrap' }, svg, legend);
+}
+
+async function openTrends(suiteName) {
+  const points = await api(
+    `/api/suites/${encodeURIComponent(suiteName)}/trends?mode=${state.config.mode}&limit=30`,
+  );
+  document.getElementById('run-dialog-title').textContent =
+    `Tendencias · ${suiteName} (${state.config.mode})`;
+  const scorers = [...new Set(points.flatMap((p) => Object.keys(p.scorers)))].sort();
+  document.getElementById('run-detail').replaceChildren(
+    points.length < 2
+      ? h('p', { class: 'muted' }, 'Hacen falta al menos 2 corridas completadas en este modo.')
+      : h(
+          'div',
+          {},
+          h('h3', {}, 'Pass rate'),
+          lineChart([{ label: 'pass rate', values: points.map((p) => p.passRate), format: pct }], {
+            threshold: state.suites.find((x) => x.suite.name === suiteName)?.suite.gates.minPassRate,
+            label: `Pass rate por corrida: ${points.map((p) => pct(p.passRate)).join(', ')}`,
+          }),
+          h('h3', {}, 'Score medio por scorer'),
+          lineChart(
+            scorers.map((name) => ({ label: name, values: points.map((p) => p.scorers[name] ?? 0) })),
+            { label: `Score medio por scorer en ${points.length} corridas` },
+          ),
+        ),
+    h('h3', {}, 'Corridas'),
+    table(
+      ['Corrida', 'Agente', 'Commit', 'Pass rate', 'Flaky', 'p95'],
+      [...points]
+        .reverse()
+        .map((p) => [
+          h('code', {}, p.runId),
+          h('span', { class: 'mono' }, p.agent),
+          p.gitSha?.slice(0, 8) ?? '—',
+          pct(p.passRate),
+          p.flaky,
+          `${p.latencyP95Ms} ms`,
+        ]),
+    ),
+  );
+  document.getElementById('run-dialog').showModal();
+}
+
+const HEALTH_BADGE = {
+  ok: ['OK', 'pass'],
+  alert: ['ALERTA', 'fail'],
+  insufficient_data: ['datos insuficientes', 'skipped'],
+};
+
+async function renderHealth() {
+  const health = await api('/api/production/health');
+  document.getElementById('health').replaceChildren(
+    ...health.map((hl) => {
+      const [text, cls] = HEALTH_BADGE[hl.status];
+      const minPassRate = hl.checks.find((c) => c.gate === 'min_pass_rate')?.limit;
+      return h(
+        'article',
+        { class: `card health-${hl.status}` },
+        h('h3', {}, hl.suite, ' ', badge(text, cls)),
+        h(
+          'p',
+          { class: 'muted' },
+          `Ventana actual: ${hl.current.n} muestras · pass rate ${pct(hl.current.passRate)}`,
+          hl.previous ? ` · anterior ${pct(hl.previous.passRate)}` : ' · sin ventana anterior',
+        ),
+        hl.series.length > 1
+          ? lineChart([{ label: 'pass rate móvil', values: hl.series.map((p) => p.passRate), format: pct }], {
+              threshold: minPassRate,
+              label: `Pass rate móvil en producción, último ${pct(hl.series.at(-1).passRate)}`,
+            })
+          : null,
+        h(
+          'ul',
+          { class: 'checks' },
+          ...hl.checks.map((c) =>
+            h('li', {}, badge(c.status, c.status), ' ', h('code', {}, c.gate), ' ', c.message),
+          ),
+        ),
+      );
+    }),
+  );
+}
+
 function renderSuites() {
   const root = document.getElementById('suites');
   root.replaceChildren(
@@ -79,14 +221,14 @@ function renderSuites() {
         .reverse()
         .map((r) => r.summary.passRate);
       const baselineId = baselines[state.config.mode];
-      const start = (variant) => async (event) => {
+      const start = (body) => async (event) => {
         // currentTarget es null tras el primer await: se captura antes.
         const button = event.currentTarget;
         button.disabled = true;
         try {
           const { runId } = await api(`/api/suites/${encodeURIComponent(suite.name)}/runs`, {
             method: 'POST',
-            body: JSON.stringify(variant ? { variant } : {}),
+            body: JSON.stringify(body ?? {}),
           });
           document.getElementById('runs-status').textContent = `Corrida ${runId} iniciada…`;
           await refresh();
@@ -96,6 +238,24 @@ function renderSuites() {
           button.disabled = false;
         }
       };
+      const calibrate = async (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        button.textContent = 'Calibrando…';
+        try {
+          openCalibration(
+            await api(`/api/suites/${encodeURIComponent(suite.name)}/calibration`, { method: 'POST' }),
+          );
+        } catch (error) {
+          alert(error.message);
+        } finally {
+          button.disabled = false;
+          button.textContent = 'Calibrar juez';
+        }
+      };
+      const demo = suite.agent.type === 'support-demo';
+      const action = (label, onclick, ghost = true) =>
+        h('button', { class: ghost ? 'button ghost' : 'button', type: 'button', onclick }, label);
       return h(
         'article',
         { class: 'card' },
@@ -110,14 +270,12 @@ function renderSuites() {
         h(
           'div',
           { class: 'actions' },
-          h('button', { class: 'button', type: 'button', onclick: start() }, 'Ejecutar'),
-          suite.agent.type === 'support-demo'
-            ? h(
-                'button',
-                { class: 'button ghost', type: 'button', onclick: start('regressed') },
-                'Ejecutar variante "regressed"',
-              )
-            : null,
+          action('Ejecutar', start(), false),
+          action('Ejecutar ×3 (estabilidad)', start({ trials: 3 })),
+          demo ? action('Variante "regressed"', start({ variant: 'regressed' })) : null,
+          demo ? action('Variante "flaky" ×3', start({ variant: 'flaky', trials: 3 })) : null,
+          suite.calibration ? action('Calibrar juez', calibrate) : null,
+          action('Tendencias', () => openTrends(suite.name)),
         ),
       );
     }),
@@ -145,6 +303,7 @@ function renderRuns() {
           'td',
           { class: `num ${r.summary ? (r.summary.passRate >= 0.85 ? 'pass' : 'fail') : ''}` },
           pct(r.summary?.passRate),
+          r.summary?.flaky ? h('div', { class: 'warn' }, `${r.summary.flaky} flaky`) : null,
         ),
         h('td', { class: 'num' }, r.summary ? `${r.summary.latencyP95Ms} ms` : '—'),
         h('td', { class: 'num' }, usd(r.summary?.totalCostUsd)),
@@ -171,7 +330,14 @@ async function openRun(id) {
       class: 'button',
       type: 'button',
       onclick: async () => {
-        await api(`/api/runs/${id}/baseline`, { method: 'POST' });
+        try {
+          await api(`/api/runs/${id}/baseline`, { method: 'POST', body: '{}' });
+        } catch (error) {
+          // Una corrida con regresión solo se promueve con confirmación explícita (bajar la vara).
+          if (error.code !== 'baseline_regression') throw error;
+          if (!window.confirm(`${error.message}\n\n¿Promoverla de todos modos?`)) return;
+          await api(`/api/runs/${id}/baseline`, { method: 'POST', body: JSON.stringify({ force: true }) });
+        }
         promote.textContent = 'Es el baseline ✓';
         promote.disabled = true;
         await refresh();
@@ -197,6 +363,8 @@ async function openRun(id) {
       ...[
         ['Pass rate', pct(s.passRate)],
         ['Casos', `${s.passed}/${s.total}`],
+        ['Repeticiones', String(s.trials ?? 1)],
+        ['Flaky', String(s.flaky ?? 0)],
         ['p50', `${s.latencyP50Ms} ms`],
         ['p95', `${s.latencyP95Ms} ms`],
         ['Costo agente', usd(s.totalCostUsd)],
@@ -226,7 +394,7 @@ async function openRun(id) {
             h('code', {}, r.caseId),
             diff ? h('div', { class: diff.change === 'new_failure' ? 'fail' : 'muted' }, diff.change) : null,
           ),
-          badge(r.error ? 'error' : r.passed ? 'pass' : 'fail', r.passed ? 'pass' : 'fail'),
+          caseBadge(r),
           h(
             'div',
             {},
@@ -264,6 +432,76 @@ async function openRun(id) {
         ];
       }),
     ),
+  );
+  document.getElementById('run-dialog').showModal();
+}
+
+/** Con repeticiones muestra cuántas aprobaron; flaky = resultados mixtos. */
+function caseBadge(r) {
+  const attempts = r.attempts ?? [r];
+  const ok = attempts.filter((a) => a.passed).length;
+  const label = r.error ? 'error' : r.passed ? 'pass' : ok > 0 ? 'flaky' : 'fail';
+  return h(
+    'span',
+    {},
+    badge(label, r.passed ? 'pass' : ok > 0 ? 'skipped' : 'fail'),
+    attempts.length > 1 ? h('div', { class: 'muted' }, `${ok}/${attempts.length} repeticiones`) : null,
+  );
+}
+
+function openCalibration(report) {
+  const num = (n) => (typeof n === 'number' ? n.toFixed(2) : '—');
+  const label = (pass) => (pass ? 'aprueba' : 'reprueba');
+  document.getElementById('run-dialog-title').textContent =
+    `Calibración del juez · ${report.suite} · ${report.judgeModel}`;
+  document.getElementById('run-detail').replaceChildren(
+    h(
+      'p',
+      {},
+      badge(report.verdict === 'pass' ? 'CALIBRADO' : 'NO CALIBRADO', report.verdict),
+      ` ${report.examples} ejemplos etiquetados por humanos · modo ${report.mode}`,
+    ),
+    ...report.warnings.map((w) => h('p', { class: 'warn' }, `⚠ ${w}`)),
+    ...report.scorers.flatMap((sc) => {
+      const m = sc.metrics;
+      return [
+        h('h3', {}, 'Scorer ', h('code', {}, sc.scorer)),
+        h(
+          'div',
+          { class: 'stats' },
+          ...[
+            ['Acuerdo', pct(m.agreement)],
+            ['Kappa', num(m.kappa)],
+            ['Falsos aprobados', pct(m.falsePassRate)],
+            ['Falsos reprobados', pct(m.falseFailRate)],
+          ].map(([k, v]) => h('div', { class: 'stat' }, h('span', { class: 'muted' }, k), h('b', {}, v))),
+        ),
+        table(
+          ['Humano ↓ · Juez →', 'Aprueba', 'Reprueba'],
+          [
+            [h('b', {}, 'Aprueba'), m.truePass, m.falseFail],
+            [h('b', {}, 'Reprueba'), m.falsePass, m.trueFail],
+          ],
+        ),
+        table(
+          ['Estado', 'Gate', 'Resultado'],
+          sc.gates.map((g) => [badge(g.status, g.status), h('code', {}, g.gate), g.message]),
+        ),
+        h('h4', {}, `Desacuerdos (${sc.disagreements.length})`),
+        sc.disagreements.length === 0
+          ? h('p', { class: 'muted' }, 'El juez coincide con todas las etiquetas humanas.')
+          : table(
+              ['Ejemplo', 'Humano', 'Juez', 'Razón del juez', 'Nota humana'],
+              sc.disagreements.map((d) => [
+                h('code', {}, d.exampleId),
+                label(d.humanPass),
+                `${label(d.judgePass)} (${d.judgeScore.toFixed(2)})`,
+                h('span', { class: 'reason' }, d.reason),
+                d.note ?? '',
+              ]),
+            ),
+      ];
+    }),
   );
   document.getElementById('run-dialog').showModal();
 }
@@ -355,7 +593,7 @@ async function refresh() {
   [state.suites, state.runs] = await Promise.all([api('/api/suites'), api('/api/runs?limit=50')]);
   renderSuites();
   renderRuns();
-  await renderSamples();
+  await Promise.all([renderHealth(), renderSamples()]);
   const running = state.runs.some((r) => r.status === 'running');
   document.getElementById('runs-status').textContent = running ? 'Hay corridas en curso… (actualizando)' : '';
   clearTimeout(state.polling);

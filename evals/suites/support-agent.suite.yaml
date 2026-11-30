@@ -7,6 +7,9 @@ agent:
   type: support-demo
   variant: stable
 concurrency: 4
+# Repeticiones por caso. 1 en CI offline (el doble es determinista); en live usa --trials 3
+# para medir estabilidad: un caso aprueba solo si aprueba en todas (pass^k).
+trials: 1
 
 scorers:
   # 1) Deterministas primero: baratos, reproducibles y sin ambigüedad.
@@ -38,3 +41,21 @@ gates:
   maxNewFailures: 0
   maxLatencyP95IncreasePct: 100
   maxCostIncreasePct: 30
+  maxFlakyCases: 0 # se mide solo con trials ≥ 2; con 1 queda skipped
+
+# Monitoreo de producción (evaluación online): la ventana de las últimas `window` muestras se
+# compara con la anterior. `agent-evals monitor` sale con 1 si hay alerta (para cron / job programado).
+monitoring:
+  window: 40
+  minSamples: 20
+  minPassRate: 0.9
+  maxPassRateDrop: 0.1
+  maxScoreDrop: 0.15
+
+# Meta-evaluación del juez: respuestas etiquetadas por humanos. `agent-evals calibrate support-agent`
+# falla si el juez no coincide lo suficiente con el criterio humano.
+calibration:
+  dataset: ../calibration/support-agent.jsonl
+  minAgreement: 0.85
+  minKappa: 0.7
+  maxFalsePassRate: 0.1 # aprobar respuestas malas es el error que deja pasar regresiones

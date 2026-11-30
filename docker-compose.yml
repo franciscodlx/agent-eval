@@ -1,7 +1,7 @@
 # Entorno local completo: plataforma de evals (API + dashboard) y Jaeger como backend OTLP.
 #
 #   docker compose up -d --build
-#   Dashboard: http://localhost:7500   ·   Jaeger: http://localhost:16686
+#   Dashboard: http://localhost:7500 · Jaeger: http://localhost:16686 · Prometheus: http://localhost:9090
 #
 # Sin ANTHROPIC_API_KEY corre en modo offline (agente y juez deterministas). Con ella → modo live.
 
@@ -39,6 +39,17 @@ services:
       - evals-data:/app/.data
       # Dataset y baselines del host: lo que se promueve desde el dashboard queda en el repo.
       - ./evals:/app/evals
+
+  # Métricas: scrapea /metrics y evalúa ops/prometheus/alerts.yml (pestaña Alerts).
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    depends_on:
+      evals: { condition: service_started }
+    volumes:
+      - ./ops/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./ops/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports:
+      - '127.0.0.1:9090:9090'
 
 volumes:
   evals-data:

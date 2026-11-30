@@ -10,6 +10,12 @@
   --fail: light-dark(#c92a2a, #ff8787);
   --warn: light-dark(#b35c00, #ffc078);
   --radius: 10px;
+  /* Paleta categórica para series (distinguible en claro y oscuro). */
+  --series-1: light-dark(#3b5bdb, #8ea2ff);
+  --series-2: light-dark(#e8590c, #ffa94d);
+  --series-3: light-dark(#2b8a3e, #69db7c);
+  --series-4: light-dark(#9c36b5, #e599f7);
+  --series-5: light-dark(#0c8599, #66d9e8);
   font-family:
     ui-sans-serif,
     system-ui,
@@ -273,4 +279,75 @@ dialog::backdrop {
 details summary {
   cursor: pointer;
   color: var(--accent);
+}
+
+/* Gráficos de líneas (tendencias y salud en producción) */
+.chart-wrap {
+  margin: 0.5rem 0 0.75rem;
+}
+.chart {
+  inline-size: 100%;
+  block-size: 140px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.chart .line {
+  stroke-width: 2;
+}
+.chart .threshold {
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+.legend,
+.checks {
+  list-style: none;
+  padding: 0;
+  margin: 0.4rem 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  font-size: 0.85rem;
+}
+.checks {
+  flex-direction: column;
+}
+.swatch {
+  display: inline-block;
+  inline-size: 0.9em;
+  block-size: 0.25em;
+  margin-inline-end: 0.35em;
+  vertical-align: middle;
+  border-radius: 2px;
+  background: currentColor;
+}
+.swatch.threshold {
+  background: var(--muted);
+}
+.series-1 {
+  stroke: var(--series-1);
+  color: var(--series-1);
+}
+.series-2 {
+  stroke: var(--series-2);
+  color: var(--series-2);
+}
+.series-3 {
+  stroke: var(--series-3);
+  color: var(--series-3);
+}
+.series-4 {
+  stroke: var(--series-4);
+  color: var(--series-4);
+}
+.series-5 {
+  stroke: var(--series-5);
+  color: var(--series-5);
+}
+.legend li {
+  color: var(--text);
+}
+.card.health-alert {
+  border-color: var(--fail);
 }

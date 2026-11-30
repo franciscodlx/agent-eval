@@ -1,3 +1,5 @@
+import type { MonitoringSpec } from '../production/drift.js';
+
 /** Definición declarativa de una suite: qué agente, qué dataset, cómo puntuar y qué bloquea el CI. */
 
 export type AgentSpec =
@@ -35,6 +37,19 @@ export interface RegressionGates {
   readonly maxNewFailures?: number;
   readonly maxLatencyP95IncreasePct?: number;
   readonly maxCostIncreasePct?: number;
+  /** Casos flaky permitidos; requiere trials ≥ 2 (si no, el gate queda `skipped`). */
+  readonly maxFlakyCases?: number;
+}
+
+/** Dataset etiquetado por humanos para medir si el juez LLM es confiable. */
+export interface CalibrationSpec {
+  readonly dataset: string;
+  /** Fracción mínima de ejemplos donde juez y humano coinciden (aprueba/reprueba). */
+  readonly minAgreement?: number;
+  /** Kappa de Cohen mínimo: acuerdo corregido por azar. */
+  readonly minKappa?: number;
+  /** Máximo de respuestas malas (según humanos) que el juez aprueba. Es el error peligroso. */
+  readonly maxFalsePassRate?: number;
 }
 
 export interface SuiteDefinition {
@@ -45,6 +60,11 @@ export interface SuiteDefinition {
   readonly scorers: readonly ScorerSpec[];
   readonly gates: RegressionGates;
   readonly concurrency?: number;
+  /** Repeticiones por caso (default 1). Con > 1 se detectan casos flaky. */
+  readonly trials?: number;
+  readonly calibration?: CalibrationSpec;
+  /** Umbrales de drift para el tráfico de producción evaluado online. */
+  readonly monitoring?: MonitoringSpec;
 }
 
 export const scorerName = (spec: ScorerSpec): string => spec.name ?? spec.type;

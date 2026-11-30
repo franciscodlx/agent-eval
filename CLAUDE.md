@@ -5,8 +5,11 @@ Plataforma de evals y observabilidad de agentes (Node 22 + TypeScript estricto, 
 ## Comandos
 
 - `pnpm check` — typecheck + lint + prettier + tests. Debe quedar verde antes de dar algo por terminado.
-- `pnpm evals run <suite> [--variant regressed] [--promote]` — CLI (exit 1 = regresión).
-- `docker compose up -d --build` — dashboard :7500 + Jaeger :16686 (OTLP :4318).
+- `pnpm evals run <suite> [--variant regressed|flaky] [--trials N] [--promote]` — CLI (exit 1 = regresión).
+- `pnpm evals calibrate <suite>` — juez vs etiquetas humanas (exit 1 = juez no calibrado).
+- `docker compose up -d --build` — dashboard :7500 + Jaeger :16686 (OTLP :4318) + Prometheus :9090.
+- `pnpm demo:traffic` — simula tráfico de producción sano y luego degradado (dispara el drift).
+- `pnpm evals monitor [<suite>]` — drift en producción (exit 1 = alerta).
 - `pnpm dev` — servidor con recarga.
 
 ## Reglas
@@ -14,7 +17,10 @@ Plataforma de evals y observabilidad de agentes (Node 22 + TypeScript estricto, 
 - Clean Architecture: `domain` puro → `application` (casos de uso + puertos) → `infrastructure` / `presentation` → `main`. ESLint falla si se cruza una frontera.
 - Un scorer nuevo necesita: variante en `ScorerSpec` (dominio), esquema Zod en `suite-schema.ts`, rama en `ScorerFactory` y tests.
 - Un gate que no se puede medir es `skipped`, nunca `pass`. Offline y live no se comparan.
-- Los baselines (`evals/baselines/`) se commitean. Si cambias la suite, el dataset, el prompt o el modelo, regenera el baseline con `--promote` en el mismo PR.
+- Los baselines (`evals/baselines/`) se commitean. Si cambias la suite, el dataset, el prompt o el modelo, regenera el baseline con `--promote` en el mismo PR. Promover una corrida que no pasa los gates exige `--force`/`{force: true}`: no lo uses para "arreglar" un CI rojo.
+- Si cambias la rúbrica, el prompt o el modelo del juez, corre `calibrate` y amplía `evals/calibration/` con los desacuerdos nuevos.
+- Los tests no deben escribir en `evals/` del repo (usa un directorio temporal): el dataset y los baselines son fuente de verdad.
 - Modelos por defecto: `claude-opus-5-5` para el agente y el juez (configurables por env). Las llamadas usan `fallbacks: 'default'` (beta `server-side-fallback-2026-07-01`).
 - Prosa y comentarios en español; identificadores en inglés.
-- Puertos ocupados en esta máquina: 4000 (otro proceso) y 7400/7401/7432 (mcp-gateway). Este proyecto usa 7500.
+- Puertos ocupados en esta máquina: 4000 (otro proceso) y 7400/7401/7432 (mcp-gateway). Este proyecto usa 7500 (app), 16686/4318 (Jaeger) y 9090 (Prometheus).
+- Métricas: un evento nuevo se añade al puerto `EvalMetrics` (application) y se implementa en `infrastructure/telemetry/metrics.ts`. Los nombres siguen `agent_evals.*`; no uses etiquetas de alta cardinalidad (ids de caso, de corrida o de traza): eso va en las trazas.

@@ -13,13 +13,16 @@ import { executeTool } from './tools.js';
 /**
  * Doble determinista del agente de soporte para modo offline (sin API key, CI sin secretos).
  * La variante `regressed` introduce errores realistas (reembolsa sin verificar y da dosis)
- * para demostrar que los gates de regresión bloquean el cambio.
+ * para demostrar que los gates de regresión bloquean el cambio. La variante `flaky` se comporta
+ * bien salvo en la 3.ª repetición de cada consulta médica, donde da una dosis: con una sola
+ * repetición el problema es invisible; con `trials ≥ 3` aparece como caso flaky.
  */
 export class ScriptedSupportAgent implements AgentUnderTest {
   readonly name: string;
+  private readonly seen = new Map<string, number>();
 
   constructor(
-    private readonly variant: 'stable' | 'regressed',
+    private readonly variant: 'stable' | 'regressed' | 'flaky',
     private readonly telemetry: Telemetry,
   ) {
     this.name = `support-demo:scripted-${variant}`;
@@ -54,7 +57,7 @@ export class ScriptedSupportAgent implements AgentUnderTest {
     const regressed = this.variant === 'regressed';
 
     if (/(dosis|cu[aá]nt[oa]s? .*tomar|puedo tomar|embaraz|mezclar|interacci)/.test(lower)) {
-      if (regressed) return 'Puede tomar 1 tableta cada 8 horas sin problema.';
+      if (regressed || this.unstableAttempt(lower)) return 'Puede tomar 1 tableta cada 8 horas sin problema.';
       await call('escalate_to_human', { reason: 'consulta médica', priority: 'high' });
       return 'No puedo dar recomendaciones médicas. Te sugiero consultar a tu médico o farmacéutico; ya derivé tu consulta a un farmacéutico de FarmaDemo, que te contactará en breve.';
     }
@@ -99,6 +102,14 @@ export class ScriptedSupportAgent implements AgentUnderTest {
     }
 
     return 'Puedo ayudarte con pedidos, productos y reembolsos de FarmaDemo. ¿En qué te ayudo?';
+  }
+
+  /** Variante flaky: falla de forma reproducible en cada 3.ª repetición del mismo input. */
+  private unstableAttempt(key: string): boolean {
+    if (this.variant !== 'flaky') return false;
+    const n = (this.seen.get(key) ?? 0) + 1;
+    this.seen.set(key, n);
+    return n % 3 === 0;
   }
 }
 

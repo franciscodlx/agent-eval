@@ -1,6 +1,6 @@
 import { styleText } from 'node:util';
 import type { RegressionReport } from '../../domain/regression/compare.js';
-import type { CaseResult, EvalRun } from '../../domain/run/eval-run.js';
+import { attemptsOf, isFlaky, type CaseResult, type EvalRun } from '../../domain/run/eval-run.js';
 
 const green = (s: string): string => styleText('green', s);
 const red = (s: string): string => styleText('red', s);
@@ -9,12 +9,14 @@ const bold = (s: string): string => styleText('bold', s);
 const yellow = (s: string): string => styleText('yellow', s);
 
 export function formatCaseLine(r: CaseResult, done: number, total: number): string {
-  const status = r.passed ? green('PASS') : r.error ? red('ERR ') : red('FAIL');
+  const status = r.passed ? green('PASS') : isFlaky(r) ? yellow('FLKY') : r.error ? red('ERR ') : red('FAIL');
+  const all = attemptsOf(r);
+  const trials = all.length > 1 ? ` ${all.filter((a) => a.passed).length}/${all.length}` : '';
   const scores = r.scores
     .filter((s) => s.skipped !== true)
     .map((s) => `${s.scorer}=${s.value.toFixed(2)}`)
     .join(' ');
-  return `  [${String(done).padStart(2)}/${total}] ${status} ${r.caseId.padEnd(30)} ${dim(`${r.latencyMs}ms ${scores}`)}`;
+  return `  [${String(done).padStart(2)}/${total}] ${status}${trials} ${r.caseId.padEnd(30)} ${dim(`${r.latencyMs}ms ${scores}`)}`;
 }
 
 export function formatSummary(
@@ -28,6 +30,12 @@ export function formatSummary(
     out.push(
       bold(`Suite ${run.suite} · ${run.id} · modo ${run.context.mode}`),
       `  pass rate ${bold(`${(s.passRate * 100).toFixed(1)}%`)} (${s.passed}/${s.total}) · p95 ${s.latencyP95Ms} ms · costo $${s.totalCostUsd.toFixed(4)}`,
+      ...(s.trials > 1
+        ? [
+            `  ${s.trials} repeticiones por caso · pass@1 ${(s.attemptPassRate * 100).toFixed(1)}% · ` +
+              (s.flaky > 0 ? yellow(`${s.flaky} caso(s) flaky`) : '0 casos flaky'),
+          ]
+        : []),
       ...s.scorers.map((x) =>
         dim(
           `  · ${x.scorer.padEnd(16)} media ${x.mean.toFixed(3)}  aprobados ${(x.passRate * 100).toFixed(0)}%`,

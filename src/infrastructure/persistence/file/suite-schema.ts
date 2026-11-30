@@ -18,6 +18,20 @@ export const EvalCaseSchema = z
   })
   .strict();
 
+/** Ejemplo etiquetado por humanos para calibrar el juez. */
+export const CalibrationExampleSchema = z
+  .object({
+    id: z.string().regex(/^[\w.-]+$/, 'solo letras, números, "_", "." y "-"'),
+    input: z.string().min(1),
+    output: z.string(),
+    toolCalls: z.array(z.object({ name: z.string().min(1), input: z.unknown() }).strict()).optional(),
+    expected: z.string().optional(),
+    rubric: z.string().optional(),
+    humanPass: z.boolean(),
+    note: z.string().optional(),
+  })
+  .strict();
+
 const named = {
   name: z
     .string()
@@ -72,9 +86,30 @@ export const SuiteSchema = z
         maxNewFailures: z.number().int().min(0).optional(),
         maxLatencyP95IncreasePct: z.number().min(0).optional(),
         maxCostIncreasePct: z.number().min(0).optional(),
+        maxFlakyCases: z.number().int().min(0).optional(),
       })
       .strict()
       .default({}),
     concurrency: z.number().int().min(1).max(32).optional(),
+    trials: z.number().int().min(1).max(10).optional(),
+    calibration: z
+      .object({
+        dataset: z.string().min(1),
+        minAgreement: ratio.optional(),
+        minKappa: z.number().min(-1).max(1).optional(),
+        maxFalsePassRate: ratio.optional(),
+      })
+      .strict()
+      .optional(),
+    monitoring: z
+      .object({
+        window: z.number().int().min(5).max(10_000).optional(),
+        minSamples: z.number().int().min(1).optional(),
+        minPassRate: ratio.optional(),
+        maxPassRateDrop: ratio.optional(),
+        maxScoreDrop: ratio.optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();

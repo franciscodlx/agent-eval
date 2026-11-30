@@ -3,6 +3,8 @@ import { trace } from '@opentelemetry/api';
 import type { Judge } from '../application/ports/judge.js';
 import type { Logger } from '../application/ports/system.js';
 import { ScorerFactory } from '../application/scoring/scorer-factory.js';
+import { CalibrateJudge } from '../application/use-cases/calibrate-judge.js';
+import { MonitorProduction } from '../application/use-cases/monitor-production.js';
 import { CompareWithBaseline } from '../application/use-cases/compare-with-baseline.js';
 import { ProductionSamples } from '../application/use-cases/production-samples.js';
 import { PromoteBaseline } from '../application/use-cases/promote-baseline.js';
@@ -18,6 +20,7 @@ import { FileSampleRepository } from '../infrastructure/persistence/file/file-sa
 import { FileSuiteRepository } from '../infrastructure/persistence/file/file-suite-repository.js';
 import { detectSource, systemClock, timestampIds } from '../infrastructure/system/system.js';
 import { OtelTelemetry } from '../infrastructure/telemetry/otel-telemetry.js';
+import { setupMetrics, type Metrics } from '../infrastructure/telemetry/metrics.js';
 import { setupTracing, type Tracing } from '../infrastructure/telemetry/tracing.js';
 import type { AppServices } from '../presentation/app-services.js';
 import type { Config } from './config.js';
@@ -27,6 +30,7 @@ const VERSION = '0.1.0';
 export interface Container {
   readonly services: AppServices;
   readonly tracing: Tracing;
+  readonly metrics: Metrics;
   shutdown(): Promise<void>;
 }
 
@@ -37,6 +41,7 @@ export function buildContainer(config: Config, logger: Logger): Container {
     serviceVersion: VERSION,
     ...(config.OTEL_EXPORTER_OTLP_ENDPOINT && { otlpEndpoint: config.OTEL_EXPORTER_OTLP_ENDPOINT }),
   });
+  const metrics = setupMetrics({ serviceName: config.OTEL_SERVICE_NAME, serviceVersion: VERSION });
   const captureContent = config.OTEL_CONTENT_MODE === 'content';
   const telemetry = new OtelTelemetry(trace.getTracer('agent-evals', VERSION), captureContent);
 
@@ -61,6 +66,7 @@ export function buildContainer(config: Config, logger: Logger): Container {
     telemetry,
   });
 
+  const compare = new CompareWithBaseline(runs, baselines, suites);
   const traceUi = config.TRACE_UI_URL?.replace(/\/$/, '');
   const services: AppServices = {
     mode: config.mode,
@@ -77,11 +83,22 @@ export function buildContainer(config: Config, logger: Logger): Container {
       mode: config.mode,
       source: detectSource(process.env),
       caseTimeoutMs: config.CASE_TIMEOUT_MS,
+      metrics: metrics.recorder,
     }),
-    compare: new CompareWithBaseline(runs, baselines, suites),
-    promoteBaseline: new PromoteBaseline(runs, baselines),
+    compare,
+    promoteBaseline: new PromoteBaseline(runs, baselines, compare),
     queries: new QueryRuns(runs, suites, baselines),
-    samples: new ProductionSamples(suites, samples, scorers, telemetry, systemClock, timestampIds),
+    samples: new ProductionSamples(
+      suites,
+      samples,
+      scorers,
+      telemetry,
+      systemClock,
+      timestampIds,
+      metrics.recorder,
+    ),
+    monitor: new MonitorProduction(suites, samples, metrics.recorder),
+    calibrateJudge: new CalibrateJudge({ suites, scorers, judge, telemetry, mode: config.mode }),
     ...(traceUi && { traceUrl: (traceId: string) => `${traceUi}/trace/${traceId}` }),
   };
 
@@ -92,5 +109,12 @@ export function buildContainer(config: Config, logger: Logger): Container {
     otlp: config.OTEL_EXPORTER_OTLP_ENDPOINT ?? 'desactivado',
   });
 
-  return { services, tracing, shutdown: () => tracing.shutdown() };
+  return {
+    services,
+    tracing,
+    metrics,
+    shutdown: async () => {
+      await Promise.all([tracing.shutdown(), metrics.shutdown()]);
+    },
+  };
 }

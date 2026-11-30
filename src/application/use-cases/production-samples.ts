@@ -4,6 +4,7 @@ import type { EvalCase } from '../../domain/dataset/eval-case.js';
 import type { ProductionSample } from '../../domain/production/production-sample.js';
 import { isCasePassed } from '../../domain/run/eval-run.js';
 import { DomainError, NotFoundError } from '../../domain/shared/errors.js';
+import type { EvalMetrics } from '../ports/metrics.js';
 import type { SampleRepository, SuiteRepository } from '../ports/repositories.js';
 import type { Clock, IdGenerator } from '../ports/system.js';
 import type { Telemetry } from '../ports/telemetry.js';
@@ -39,6 +40,7 @@ export class ProductionSamples {
     private readonly telemetry: Telemetry,
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
+    private readonly metrics: EvalMetrics,
   ) {}
 
   async evaluate(incoming: IncomingSample): Promise<ProductionSample> {
@@ -71,6 +73,7 @@ export class ProductionSamples {
       passed: isCasePassed(scores),
     };
     await this.samples.save(sample);
+    this.metrics.onlineSampleEvaluated({ suite: suite.name, passed: sample.passed, scores });
     return sample;
   }
 
@@ -86,6 +89,13 @@ export class ProductionSamples {
       throw new DomainError(`La muestra ya se promovió como '${sample.promotedCaseId}'`, 'already_promoted');
     }
     const suite = await this.suites.get(sample.suite);
+    const normalize = (t: string): string => t.trim().toLowerCase().replace(/\s+/g, ' ');
+    const existing = (await this.suites.loadDataset(suite)).cases.find(
+      (c) => normalize(c.input) === normalize(sample.input),
+    );
+    if (existing) {
+      throw new DomainError(`El dataset ya tiene un caso con ese input: '${existing.id}'`, 'duplicate_input');
+    }
     const evalCase: EvalCase = {
       id: `prod-${sample.id}`,
       input: sample.input,

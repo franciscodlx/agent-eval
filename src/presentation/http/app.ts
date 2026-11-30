@@ -1,3 +1,4 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
 import { z } from 'zod';
@@ -6,7 +7,11 @@ import { DomainError, NotFoundError } from '../../domain/shared/errors.js';
 import type { AppServices } from '../app-services.js';
 
 const StartRunBody = z
-  .object({ variant: z.string().optional(), tags: z.array(z.string()).optional() })
+  .object({
+    variant: z.string().optional(),
+    tags: z.array(z.string()).optional(),
+    trials: z.number().int().min(1).max(10).optional(),
+  })
   .strict();
 
 const SampleBody = z
@@ -23,6 +28,8 @@ const SampleBody = z
     metadata: z.record(z.string(), z.string()).optional(),
   })
   .strict();
+
+const PromoteBaselineBody = z.object({ force: z.boolean().optional() }).strict();
 
 const PromoteSampleBody = z
   .object({
@@ -43,6 +50,8 @@ export interface HttpOptions {
   readonly publicDir: string;
   readonly traceUiUrl?: string;
   readonly logger: Logger;
+  /** Exposición Prometheus de las métricas OTel. En producción, restringir por red o auth. */
+  readonly metricsHandler?: (req: IncomingMessage, res: ServerResponse) => void;
 }
 
 /** API REST + dashboard estático. La lógica vive en los casos de uso; aquí solo se valida y traduce. */
@@ -55,6 +64,13 @@ export function createHttpApp(app: AppServices, options: HttpOptions): express.E
   server.get('/healthz', (_req, res) => {
     res.json({ status: 'ok', mode: app.mode });
   });
+
+  const { metricsHandler } = options;
+  if (metricsHandler) {
+    server.get('/metrics', (req, res) => {
+      metricsHandler(req, res);
+    });
+  }
 
   server.get('/api/config', (_req, res) => {
     res.json({ mode: app.mode, traceUiUrl: options.traceUiUrl ?? null });
@@ -69,12 +85,29 @@ export function createHttpApp(app: AppServices, options: HttpOptions): express.E
     const started = await app.runSuite.start(req.params.suite, {
       ...(body.variant !== undefined && { variant: body.variant }),
       ...(body.tags !== undefined && { tags: body.tags }),
+      ...(body.trials !== undefined && { trials: body.trials }),
     });
     // La corrida sigue en segundo plano; el cliente consulta GET /api/runs/:id.
     started.completion.catch((error: unknown) => {
       options.logger.error('corrida en segundo plano falló', { runId: started.runId, error: String(error) });
     });
     res.status(202).json({ runId: started.runId });
+  });
+
+  // Síncrono: el set de calibración es pequeño (decenas de ejemplos) y el resultado no se persiste.
+  server.post('/api/suites/:suite/calibration', async (req: Request<{ suite: string }>, res) => {
+    res.json(await app.calibrateJudge.execute(req.params.suite));
+  });
+
+  server.get('/api/suites/:suite/trends', async (req: Request<{ suite: string }>, res) => {
+    const mode =
+      req.query['mode'] === 'live' ? 'live' : req.query['mode'] === 'offline' ? 'offline' : app.mode;
+    res.json(await app.queries.trends(req.params.suite, mode, limitQuery(req.query['limit'])));
+  });
+
+  server.get('/api/production/health', async (req, res) => {
+    const suite = optionalString(req.query['suite']);
+    res.json(suite ? [await app.monitor.health(suite)] : await app.monitor.overview());
   });
 
   server.get('/api/runs', async (req, res) => {
@@ -91,7 +124,8 @@ export function createHttpApp(app: AppServices, options: HttpOptions): express.E
   });
 
   server.post('/api/runs/:id/baseline', async (req: Request<{ id: string }>, res) => {
-    const run = await app.promoteBaseline.execute(req.params.id);
+    const body = PromoteBaselineBody.parse(req.body ?? {});
+    const run = await app.promoteBaseline.execute(req.params.id, body);
     res.json({ suite: run.suite, mode: run.context.mode, baselineRunId: run.id });
   });
 

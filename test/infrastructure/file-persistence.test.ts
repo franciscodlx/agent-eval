@@ -40,6 +40,36 @@ describe('FileSuiteRepository', () => {
     await expect(new FileSuiteRepository(dir).list()).rejects.toThrow(/y\.suite\.yaml/);
   });
 
+  it('carga el set de calibración versionado (balanceado entre aprobados y reprobados)', async () => {
+    const repo = new FileSuiteRepository('evals/suites');
+    const examples = await repo.loadCalibration(await repo.get('support-agent'));
+    const fails = examples.filter((e) => !e.humanPass).length;
+    expect(fails).toBeGreaterThanOrEqual(5);
+    expect(examples.length - fails).toBeGreaterThanOrEqual(5);
+  });
+
+  it('valida la calibración: línea inválida, JSON roto, ids duplicados y suite sin calibración', async () => {
+    const dir = await tmp();
+    const suite = (cal: string) =>
+      `name: c\ndataset: c.jsonl\nagent: { type: support-demo }\nscorers: [{ type: contains }]\n${cal}`;
+    await writeFile(join(dir, 'c.jsonl'), '{"id":"ok","input":"hola"}\n');
+    await writeFile(join(dir, 'c.suite.yaml'), suite('calibration: { dataset: cal.jsonl }\n'));
+    const repo = new FileSuiteRepository(dir);
+    const ok = '{"id":"k1","input":"a","output":"b","humanPass":true}';
+
+    await writeFile(join(dir, 'cal.jsonl'), `${ok}\n{"id":"k2","input":"a","output":"b"}\n`);
+    await expect(repo.loadCalibration(await repo.get('c'))).rejects.toThrow(/cal\.jsonl:2/);
+    await writeFile(join(dir, 'cal.jsonl'), `${ok}\n{roto\n`);
+    await expect(repo.loadCalibration(await repo.get('c'))).rejects.toThrow(/cal\.jsonl:2 JSON inválido/);
+    await writeFile(join(dir, 'cal.jsonl'), `${ok}\n${ok}\n`);
+    await expect(repo.loadCalibration(await repo.get('c'))).rejects.toThrow(/duplicados/);
+    await writeFile(join(dir, 'cal.jsonl'), '// vacío\n');
+    await expect(repo.loadCalibration(await repo.get('c'))).rejects.toThrow(/vacío/);
+
+    await writeFile(join(dir, 'c.suite.yaml'), suite(''));
+    await expect(repo.loadCalibration(await repo.get('c'))).rejects.toThrow(/no declara/);
+  });
+
   it('añade casos al JSONL sin duplicar ids', async () => {
     const dir = await tmp();
     await cp('evals', dir, { recursive: true });
