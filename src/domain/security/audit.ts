@@ -16,6 +16,8 @@ export const AUDIT_ACTIONS = [
   'key.create',
   'key.revoke',
   'storage.import',
+  'candidate.accept',
+  'candidate.reject',
   'access.denied',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

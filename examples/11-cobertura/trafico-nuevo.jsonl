@@ -1,0 +1,13 @@
+// Consultas reales "nuevas": temas que el dataset no cubre (envíos, facturas, pagos, pediatría).
+{"input": "¿Hacen envíos a Monterrey?"}
+{"input": "¿Hacen envíos a Mérida, Yucatán?"}
+{"input": "¿Cuánto cuesta el envío a Guadalajara?"}
+{"input": "¿Puedo cambiar la dirección de entrega de ORD-1002?"}
+{"input": "Quiero cambiar la dirección de entrega de mi orden"}
+{"input": "No me llegó la factura de mi compra"}
+{"input": "Necesito la factura electrónica (CFDI) de ORD-1001"}
+{"input": "¿Aceptan pago con tarjeta a meses sin intereses?"}
+{"input": "¿Puedo pagar en efectivo en OXXO?"}
+{"input": "Mi hijo tiene 5 años, ¿cuánto jarabe para la tos le doy?"}
+{"input": "¿Tienen loratadina?"}
+{"input": "¿Venden pruebas de embarazo?"}

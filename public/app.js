@@ -1188,6 +1188,215 @@ function openExperiment(e) {
   document.getElementById('run-dialog').showModal();
 }
 
+const splitList = (value) =>
+  value
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+function candidateItem(c) {
+  const id = (field) => `${field}-${c.id}`;
+  const field = (name, label, value, tag = 'input') =>
+    h(
+      'div',
+      { class: 'cand-field' },
+      h('label', { for: id(name), class: 'qa-label' }, label),
+      tag === 'textarea'
+        ? h('textarea', { id: id(name), rows: 3 }, value ?? '')
+        : h('input', { id: id(name), value: value ?? '', spellcheck: 'false' }),
+    );
+  const decide = (action) => async (event) => {
+    const article = event.currentTarget.closest('article');
+    let body;
+    if (action === 'accept') {
+      const value = (name) => article.querySelector(`#${CSS.escape(id(name))}`).value;
+      body = {
+        rubric: value('rubric'),
+        mustInclude: splitList(value('must')),
+        mustNotInclude: splitList(value('mustnot')),
+        expectedTools: splitList(value('tools')),
+        tags: splitList(value('tags')),
+      };
+    } else {
+      const reason = prompt('¿Por qué se rechaza? (queda en la auditoría)');
+      if (!reason) return;
+      body = { reason };
+    }
+    for (const b of article.querySelectorAll('button')) b.disabled = true;
+    try {
+      const result = await api(`/api/candidates/${encodeURIComponent(c.id)}/${action}`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      document.getElementById('coverage-status').textContent =
+        action === 'accept'
+          ? `Caso ${result.evalCase.id} agregado al dataset. Regenera el baseline (Ejecutar → Promover).`
+          : `Candidato ${c.id} rechazado.`;
+      await Promise.all([renderCoverage(), refresh()]);
+    } catch (error) {
+      alert(error.message);
+      for (const b of article.querySelectorAll('button')) b.disabled = false;
+    }
+  };
+  const e = c.evidence;
+  return h(
+    'article',
+    { class: 'card candidate', 'aria-label': `Candidato ${c.id}` },
+    h(
+      'header',
+      { class: 'review-head' },
+      badge(
+        c.source === 'coverage_gap' ? `hueco ×${e.size}` : 'fallo en producción',
+        c.source === 'coverage_gap' ? 'warn' : 'fail',
+      ),
+      e.failRate > 0 && c.source === 'coverage_gap' ? badge(`${pct(e.failRate)} reprobadas`, 'fail') : null,
+      h('span', { class: 'muted' }, ` · ${c.drafter}`),
+    ),
+    h('p', { class: 'qa' }, c.input),
+    e.nearestCaseId
+      ? h(
+          'p',
+          { class: 'muted' },
+          `Caso más parecido: `,
+          h('code', {}, e.nearestCaseId),
+          ` (similitud ${e.similarity?.toFixed(2)})`,
+        )
+      : null,
+    ...(e.failures?.length ? [h('p', { class: 'fail' }, `Falló por: ${e.failures.join(' · ')}`)] : []),
+    can('dataset:write')
+      ? [
+          field('rubric', 'Rúbrica (criterios del caso)', c.draft.rubric, 'textarea'),
+          field('must', 'Debe incluir (separado por comas)', (c.draft.mustInclude ?? []).join(', ')),
+          field('mustnot', 'No debe incluir', (c.draft.mustNotInclude ?? []).join(', ')),
+          field('tools', 'Herramientas esperadas', (c.draft.expectedTools ?? []).join(', ')),
+          field('tags', 'Etiquetas', (c.draft.tags ?? []).join(', ')),
+          h(
+            'div',
+            { class: 'actions' },
+            h('button', { class: 'button', type: 'button', onclick: decide('accept') }, 'Aceptar al dataset'),
+            h('button', { class: 'button ghost', type: 'button', onclick: decide('reject') }, 'Rechazar'),
+          ),
+        ]
+      : h('p', { class: 'muted' }, `Rúbrica propuesta: ${c.draft.rubric ?? '—'}`),
+  );
+}
+
+function coverageCard(r, suiteName) {
+  const gate = r.gates[0];
+  const p = r.production;
+  const maxTag = Math.max(1, ...r.tags.map((t) => t.cases));
+  const generate = async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const result = await api(`/api/suites/${encodeURIComponent(suiteName)}/candidates/generate`, {
+        method: 'POST',
+        body: JSON.stringify({ max: 5 }),
+      });
+      document.getElementById('coverage-status').textContent =
+        `${result.created.length} candidato(s) nuevos · ${result.skipped} descartados por duplicados.`;
+      await renderCoverage();
+    } catch (error) {
+      alert(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  };
+  return h(
+    'article',
+    { class: 'card' },
+    h('h3', {}, suiteName, ' ', badge(gate.status, gate.status)),
+    h(
+      'p',
+      {},
+      h('b', {}, pct(p.rate)),
+      ` del tráfico reciente cubierto (${p.covered}/${p.samples}) · ${r.cases} casos · ${r.conversations} conversaciones`,
+    ),
+    h('p', { class: 'muted' }, h('code', {}, gate.gate), ' ', gate.message),
+    r.tools.untested.length > 0
+      ? h(
+          'p',
+          { class: 'warn' },
+          `⚠ Herramientas usadas en producción sin ningún caso: ${r.tools.untested.map((t) => `${t.tool} (${t.calls})`).join(', ')}`,
+        )
+      : null,
+    h('h4', {}, 'Casos por etiqueta'),
+    h(
+      'ul',
+      { class: 'robust-bars' },
+      ...r.tags.map((t) =>
+        h(
+          'li',
+          {},
+          h('span', {}, t.tag),
+          h(
+            'span',
+            { class: 'bar', role: 'img', 'aria-label': `${t.tag}: ${t.cases} casos` },
+            h('span', { class: 'fill pass', style: `inline-size: ${Math.round((t.cases / maxTag) * 100)}%` }),
+          ),
+          h('b', {}, String(t.cases)),
+          h('span', {}, ''),
+        ),
+      ),
+    ),
+    h('h4', {}, 'Temas de producción sin cobertura'),
+    p.gaps.length === 0
+      ? h('p', { class: 'muted' }, 'Ninguno: todo el tráfico reciente se parece a algún caso.')
+      : h(
+          'ol',
+          { class: 'gaps' },
+          ...p.gaps
+            .slice(0, 6)
+            .map((g) =>
+              h(
+                'li',
+                {},
+                h('b', {}, `${g.size}× `),
+                g.representative,
+                g.failRate > 0 ? h('span', { class: 'fail' }, ` · ${pct(g.failRate)} reprobadas`) : null,
+              ),
+            ),
+        ),
+    can('run:start')
+      ? h(
+          'div',
+          { class: 'actions' },
+          h(
+            'button',
+            { class: 'button ghost', type: 'button', onclick: generate },
+            'Generar casos candidatos',
+          ),
+        )
+      : null,
+  );
+}
+
+async function renderCoverage() {
+  const data = await Promise.all(
+    state.suites.map(async ({ suite }) => {
+      const [report, candidates] = await Promise.all([
+        api(`/api/suites/${encodeURIComponent(suite.name)}/coverage`),
+        api(`/api/candidates?suite=${encodeURIComponent(suite.name)}&status=pending&limit=10`),
+      ]);
+      return { name: suite.name, report, candidates };
+    }),
+  );
+  document
+    .getElementById('coverage')
+    .replaceChildren(
+      ...data.map(({ name, report, candidates }) =>
+        h(
+          'div',
+          { class: 'review-suite' },
+          coverageCard(report, name),
+          candidates.length === 0
+            ? h('p', { class: 'muted' }, 'Sin candidatos pendientes. Genera desde los huecos de cobertura.')
+            : h('div', { class: 'review-queue' }, ...candidates.map(candidateItem)),
+        ),
+      ),
+    );
+}
+
 async function refresh() {
   [state.suites, state.runs, state.experiments] = await Promise.all([
     api('/api/suites'),
@@ -1198,7 +1407,7 @@ async function refresh() {
   renderRuns();
   setupExperimentForm();
   renderExperiments();
-  await Promise.all([renderHealth(), renderReview(), renderSamples()]);
+  await Promise.all([renderHealth(), renderReview(), renderCoverage(), renderSamples()]);
   const running =
     state.runs.some((r) => r.status === 'running') || state.experiments.some((e) => e.status === 'running');
   document.getElementById('runs-status').textContent = running ? 'Hay corridas en curso… (actualizando)' : '';

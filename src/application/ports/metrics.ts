@@ -35,6 +35,8 @@ export interface EvalMetrics {
     readonly agrees: boolean;
   }): void;
   experimentFinished(e: { readonly suite: string; readonly verdict: ExperimentVerdict }): void;
+  /** Fracción del tráfico reciente cubierto por el dataset. */
+  coverageMeasured(e: { readonly suite: string; readonly rate: number }): void;
   robustnessMeasured(e: {
     readonly suite: string;
     readonly kind: PerturbationKind;
@@ -50,4 +52,5 @@ export const noopMetrics: EvalMetrics = {
   sampleReviewed: () => undefined,
   experimentFinished: () => undefined,
   robustnessMeasured: () => undefined,
+  coverageMeasured: () => undefined,
 };

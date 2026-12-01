@@ -1,5 +1,6 @@
 import { verifyChain, type ChainVerification } from '../../domain/security/audit.js';
 import { DomainError } from '../../domain/shared/errors.js';
+import type { CandidateRepository } from '../ports/coverage.js';
 import type { ExperimentRepository, RunRepository, SampleRepository } from '../ports/repositories.js';
 import type { ApiKeyStore, AuditLog, CryptoProvider } from '../ports/security.js';
 
@@ -8,6 +9,7 @@ export interface DataStores {
   readonly runs: RunRepository;
   readonly samples: SampleRepository;
   readonly experiments: ExperimentRepository;
+  readonly candidates: CandidateRepository;
   readonly keys: ApiKeyStore;
   readonly audit: AuditLog;
 }
@@ -15,7 +17,9 @@ export interface DataStores {
 export interface StorageStatus {
   readonly backend: 'file' | 'postgres';
   readonly schemaVersion: number | null;
-  readonly counts: Readonly<Record<'runs' | 'samples' | 'experiments' | 'keys' | 'audit', number>>;
+  readonly counts: Readonly<
+    Record<'runs' | 'samples' | 'experiments' | 'candidates' | 'keys' | 'audit', number>
+  >;
   readonly audit: ChainVerification;
   /** Hay datos en archivos que aún no se importaron (solo con backend postgres). */
   readonly importable: boolean;
@@ -25,6 +29,7 @@ export interface ImportResult {
   readonly runs: number;
   readonly samples: number;
   readonly experiments: number;
+  readonly candidates: number;
   readonly keys: number;
   readonly audit: number;
   /** La bitácora ya estaba importada (mismo último hash): no se duplica. */
@@ -34,10 +39,11 @@ export interface ImportResult {
 const ALL = 1_000_000;
 
 async function counts(s: DataStores): Promise<StorageStatus['counts']> {
-  const [runs, samples, experiments, keys, audit] = await Promise.all([
+  const [runs, samples, experiments, candidates, keys, audit] = await Promise.all([
     s.runs.list({ limit: ALL }),
     s.samples.list({ limit: ALL }),
     s.experiments.list({ limit: ALL }),
+    s.candidates.list({ limit: ALL }),
     s.keys.list(),
     s.audit.all(),
   ]);
@@ -45,6 +51,7 @@ async function counts(s: DataStores): Promise<StorageStatus['counts']> {
     runs: runs.length,
     samples: samples.length,
     experiments: experiments.length,
+    candidates: candidates.length,
     keys: keys.length,
     audit: audit.length,
   };
@@ -101,15 +108,17 @@ export class StorageAdmin {
       );
     }
 
-    const [runs, samples, experiments, keys] = await Promise.all([
+    const [runs, samples, experiments, candidates, keys] = await Promise.all([
       source.runs.list({ limit: ALL }),
       source.samples.list({ limit: ALL }),
       source.experiments.list({ limit: ALL }),
+      source.candidates.list({ limit: ALL }),
       source.keys.list(),
     ]);
     for (const r of runs) await this.target.runs.save(r);
     for (const s of samples) await this.target.samples.save(s);
     for (const e of experiments) await this.target.experiments.save(e);
+    for (const c of candidates) await this.target.candidates.save(c);
     for (const k of keys) await this.target.keys.save(k);
 
     const targetAudit = await this.target.audit.all();
@@ -134,6 +143,7 @@ export class StorageAdmin {
       runs: runs.length,
       samples: samples.length,
       experiments: experiments.length,
+      candidates: candidates.length,
       keys: keys.length,
       audit: auditSkipped ? 0 : sourceAudit.length,
       auditSkipped,

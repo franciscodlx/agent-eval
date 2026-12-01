@@ -140,6 +140,14 @@ export const SuiteSchema = z
       })
       .strict()
       .optional(),
+    coverage: z
+      .object({
+        similarity: ratio.optional(),
+        minProductionCoverage: ratio.optional(),
+        minSamples: z.number().int().min(1).optional(),
+      })
+      .strict()
+      .optional(),
     robustness: z
       .object({
         perturbations: z

@@ -1,3 +1,4 @@
+import type { CoverageSpec } from '../coverage/coverage.js';
 import type { MonitoringSpec } from '../production/drift.js';
 import type { ReviewSpec } from '../review/review.js';
 import type { RobustnessSpec } from '../robustness/robustness.js';
@@ -77,6 +78,8 @@ export interface SuiteDefinition {
   readonly review?: ReviewSpec;
   /** Pruebas metamórficas: perturbaciones a aplicar y robustez mínima. */
   readonly robustness?: RobustnessSpec;
+  /** Cobertura del dataset frente al tráfico de producción. */
+  readonly coverage?: CoverageSpec;
 }
 
 export const scorerName = (spec: ScorerSpec): string => spec.name ?? spec.type;

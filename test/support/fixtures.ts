@@ -3,6 +3,7 @@ import type { Judge, JudgeRequest, JudgeVerdict, PairwiseJudge } from '../../src
 import { ScorerFactory } from '../../src/application/scoring/scorer-factory.js';
 import { CalibrateJudge } from '../../src/application/use-cases/calibrate-judge.js';
 import type { EvalMetrics } from '../../src/application/ports/metrics.js';
+import type { CaseDrafter } from '../../src/application/ports/coverage.js';
 import { MonitorProduction } from '../../src/application/use-cases/monitor-production.js';
 import { CompareWithBaseline } from '../../src/application/use-cases/compare-with-baseline.js';
 import { ProductionSamples } from '../../src/application/use-cases/production-samples.js';
@@ -13,6 +14,8 @@ import { RunExperiment } from '../../src/application/use-cases/run-experiment.js
 import { RunRobustness } from '../../src/application/use-cases/run-robustness.js';
 import { AccessControl, AuditTrail } from '../../src/application/use-cases/access-control.js';
 import { StorageAdmin, type DataStores } from '../../src/application/use-cases/storage-admin.js';
+import { DatasetCoverage } from '../../src/application/use-cases/dataset-coverage.js';
+import { RuleBasedDrafter } from '../../src/infrastructure/coverage/drafters.js';
 import { RunSuite } from '../../src/application/use-cases/run-suite.js';
 import type { AgentOutput } from '../../src/domain/agent/agent-output.js';
 import type { CalibrationExample } from '../../src/domain/calibration/calibration.js';
@@ -22,6 +25,7 @@ import { summarize } from '../../src/domain/run/eval-run.js';
 import type { SuiteDefinition } from '../../src/domain/suite/suite.js';
 import {
   InMemoryBaselineStore,
+  InMemoryCandidateRepository,
   InMemoryExperimentRepository,
   InMemoryRunRepository,
   InMemorySampleRepository,
@@ -122,6 +126,9 @@ export class RecordingMetrics implements EvalMetrics {
   robustnessMeasured(data: Parameters<EvalMetrics['robustnessMeasured']>[0]): void {
     this.events.push({ type: 'robustnessMeasured', data });
   }
+  coverageMeasured(data: Parameters<EvalMetrics['coverageMeasured']>[0]): void {
+    this.events.push({ type: 'coverageMeasured', data });
+  }
 }
 
 export const demoSuite: SuiteDefinition = {
@@ -164,6 +171,7 @@ export function buildTestApp(
     pairwiseJudge?: PairwiseJudge;
     /** Origen para probar `storage import`. */
     importSource?: DataStores;
+    drafter?: CaseDrafter;
   } = {},
 ) {
   const agent =
@@ -209,6 +217,7 @@ export function buildTestApp(
   const experiments = new InMemoryExperimentRepository();
   const auditLog = new InMemoryAuditLog(clock, nodeCrypto);
   const keys = new InMemoryApiKeyStore();
+  const candidates = new InMemoryCandidateRepository();
   const services: AppServices = {
     mode: 'offline',
     runSuite,
@@ -220,9 +229,19 @@ export function buildTestApp(
     review: new ReviewProduction(suites, samples, clock, metrics),
     access: new AccessControl(keys, nodeCrypto, clock),
     audit: new AuditTrail(auditLog, nodeCrypto),
+    coverage: new DatasetCoverage(
+      suites,
+      samples,
+      runs,
+      candidates,
+      opts.drafter ?? new RuleBasedDrafter(),
+      clock,
+      ids,
+      metrics,
+    ),
     storage: new StorageAdmin(
       'file',
-      { runs, samples, experiments, keys, audit: auditLog },
+      { runs, samples, experiments, candidates, keys, audit: auditLog },
       opts.importSource ?? null,
       () => Promise.resolve(null),
       nodeCrypto,
@@ -256,5 +275,6 @@ export function buildTestApp(
     metrics,
     experiments,
     auditLog,
+    candidates,
   };
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DataStores } from '../../src/application/use-cases/storage-admin.js';
 import {
+  InMemoryCandidateRepository,
   InMemoryExperimentRepository,
   InMemoryRunRepository,
   InMemorySampleRepository,
@@ -21,6 +22,7 @@ async function filledSource(): Promise<DataStores & { audit: InMemoryAuditLog }>
     runs: new InMemoryRunRepository(),
     samples: new InMemorySampleRepository(),
     experiments: new InMemoryExperimentRepository(),
+    candidates: new InMemoryCandidateRepository(),
     keys: new InMemoryApiKeyStore(),
     audit: new InMemoryAuditLog(clock, nodeCrypto),
   };

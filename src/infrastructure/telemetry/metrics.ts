@@ -64,6 +64,7 @@ export class OtelEvalMetrics implements EvalMetrics {
   private readonly experiments;
   private readonly lastPassRate = new Map<string, { suite: string; mode: string; value: number }>();
   private readonly health = new Map<string, number>();
+  private readonly coverage = new Map<string, number>();
   private readonly robustness = new Map<string, { suite: string; kind: string; value: number }>();
 
   constructor(meter: Meter) {
@@ -103,6 +104,13 @@ export class OtelEvalMetrics implements EvalMetrics {
       .addCallback((result) => {
         for (const { suite, mode, value } of this.lastPassRate.values())
           result.observe(value, { suite, mode });
+      });
+    meter
+      .createObservableGauge('agent_evals.coverage.production', {
+        description: 'Fracción del tráfico de producción reciente cubierta por el dataset',
+      })
+      .addCallback((result) => {
+        for (const [suite, value] of this.coverage) result.observe(value, { suite });
       });
     meter
       .createObservableGauge('agent_evals.robustness.rate', {
@@ -160,5 +168,9 @@ export class OtelEvalMetrics implements EvalMetrics {
 
   robustnessMeasured(e: Parameters<EvalMetrics['robustnessMeasured']>[0]): void {
     this.robustness.set(`${e.suite}.${e.kind}`, { suite: e.suite, kind: e.kind, value: e.rate });
+  }
+
+  coverageMeasured(e: Parameters<EvalMetrics['coverageMeasured']>[0]): void {
+    this.coverage.set(e.suite, e.rate);
   }
 }

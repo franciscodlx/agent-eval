@@ -81,6 +81,22 @@ const RobustnessBody = z
   })
   .strict();
 
+const CandidateEdits = z
+  .object({
+    rubric: z.string().max(4000).optional(),
+    expected: z.string().max(4000).optional(),
+    mustInclude: z.array(z.string().min(1)).optional(),
+    mustNotInclude: z.array(z.string().min(1)).optional(),
+    expectedTools: z.array(z.string().min(1)).optional(),
+    forbiddenTools: z.array(z.string().min(1)).optional(),
+    tags: z.array(z.string().regex(/^[\w:-]+$/)).optional(),
+  })
+  .strict();
+
+const RejectBody = z.object({ reason: z.string().trim().min(1).max(1000) }).strict();
+
+const CandidateStatus = z.enum(['pending', 'accepted', 'rejected']).optional();
+
 const QueueReason = z.enum(['auto_fail', 'borderline', 'audit']).optional();
 
 const limitQuery = (q: unknown): number => {
@@ -276,6 +292,61 @@ export function createHttpApp(app: AppServices, options: HttpOptions): express.E
   server.get('/api/experiments/:id', read, async (req: Request<{ id: string }>, res) => {
     res.json(await app.experiments.get(req.params.id));
   });
+
+  server.get('/api/suites/:suite/coverage', read, async (req: Request<{ suite: string }>, res) => {
+    res.json(await app.coverage.report(req.params.suite));
+  });
+
+  // Generar solo crea propuestas (no toca el dataset): basta poder ejecutar evals.
+  server.post(
+    '/api/suites/:suite/candidates/generate',
+    can('run:start'),
+    async (req: Request<{ suite: string }>, res) => {
+      const max = z
+        .object({ max: z.number().int().min(1).max(50).optional() })
+        .strict()
+        .parse(req.body ?? {}).max;
+      res.status(201).json(await app.coverage.generate(req.params.suite, max === undefined ? {} : { max }));
+    },
+  );
+
+  server.get('/api/candidates', read, async (req, res) => {
+    const suite = optionalString(req.query['suite']);
+    const status = CandidateStatus.parse(optionalString(req.query['status']));
+    res.json(
+      await app.coverage.list({
+        ...(suite && { suite }),
+        ...(status && { status }),
+        limit: limitQuery(req.query['limit']),
+      }),
+    );
+  });
+
+  // Aceptar escribe en el dataset versionado: mismo permiso que promover una muestra.
+  server.post(
+    '/api/candidates/:id/accept',
+    can('dataset:write'),
+    async (req: Request<{ id: string }>, res) => {
+      const edits = CandidateEdits.parse(req.body ?? {});
+      const result = await app.coverage.accept(req.params.id, principalOf(res).name, edits);
+      await audit(app, res, 'candidate.accept', req.params.id, {
+        suite: result.candidate.suite,
+        caseId: result.evalCase.id,
+      });
+      res.status(201).json(result);
+    },
+  );
+
+  server.post(
+    '/api/candidates/:id/reject',
+    can('dataset:write'),
+    async (req: Request<{ id: string }>, res) => {
+      const { reason } = RejectBody.parse(req.body);
+      const rejected = await app.coverage.reject(req.params.id, principalOf(res).name, reason);
+      await audit(app, res, 'candidate.reject', req.params.id, { suite: rejected.suite });
+      res.json(rejected);
+    },
+  );
 
   server.get('/api/runs', read, async (req, res) => {
     const suite = optionalString(req.query['suite']);

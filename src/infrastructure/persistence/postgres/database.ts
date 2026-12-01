@@ -69,6 +69,20 @@ export const MIGRATIONS: readonly {
       CREATE INDEX audit_action_idx ON audit_log (action, seq DESC);
     `,
   },
+  {
+    version: 2,
+    name: 'casos candidatos',
+    sql: `
+      CREATE TABLE case_candidates (
+        id          text PRIMARY KEY,
+        suite       text NOT NULL,
+        status      text NOT NULL,
+        created_at  timestamptz NOT NULL,
+        data        jsonb NOT NULL
+      );
+      CREATE INDEX candidates_suite_status_idx ON case_candidates (suite, status, created_at DESC);
+    `,
+  },
 ];
 
 const MIGRATION_LOCK = 'agent-evals:migrations';

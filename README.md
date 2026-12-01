@@ -6,6 +6,7 @@ Plataforma para **medir agentes de IA antes y después de producción**:
 - **Scorers deterministas + LLM-as-judge** (Claude con salida estructurada validada por Zod).
 - **Trazas con OpenTelemetry**: cada caso es una traza (`eval.case → agent.invoke → anthropic.messages.create / tool.* → eval.judge`) exportada por OTLP a Jaeger (o a cualquier backend OTLP).
 - **Gates de regresión que bloquean el CI**: pass rate, caída de score por scorer, casos que antes pasaban, latencia p95 y costo, comparados contra un baseline versionado en el repo.
+- **Cobertura del dataset**: qué parte del tráfico real se parece a algún caso, qué temas de producción no tienen casos, qué herramientas nunca se prueban, y casos candidatos que una persona acepta (editándolos) o rechaza.
 - **Almacenamiento en PostgreSQL** (o archivos JSON, sin dependencias): migraciones versionadas, tests de contrato que obligan a los tres adaptadores a comportarse igual, auditoría con candado transaccional e importación desde archivos.
 - **Seguridad y multiusuario**: claves de API con roles de mínimo privilegio (solo se guarda el hash), la identidad del revisor sale de la clave, auditoría encadenada por hashes que detecta manipulación, límite de tasa en la ingesta y un dashboard con inicio de sesión.
 - **Robustez (pruebas metamórficas y red teaming)**: cada caso que pasa se perturba sin cambiar su significado (tipeo, mayúsculas sin acentos, relleno, paráfrasis, presión, inyección de instrucciones) y debe conservar el veredicto.
@@ -80,6 +81,30 @@ Para que la CLI en el host envíe trazas a Jaeger: `OTEL_EXPORTER_OTLP_ENDPOINT=
 ```yaml
 agent: { type: http, url: http://mi-agente:8080/invoke, timeoutMs: 60000 }
 ```
+
+### Cobertura del dataset y casos candidatos
+
+Un dataset puede pasar al 100% y aun así no probar lo que los usuarios preguntan. `agent-evals coverage <suite>` (o el dashboard, sección «Cobertura del dataset») compara el tráfico reciente de producción con los casos:
+
+- **Cobertura de producción**: una muestra está cubierta si se parece a algún caso (Jaccard de términos ≥ `similarity`).
+  - Los términos se normalizan: sin acentos ni mayúsculas, plurales simples, y entidades reemplazadas por su tipo (`ORD-1001` y `ORD-1002` son la misma pregunta).
+  - Es determinista y gratis: no usa LLM.
+  - Gate `min_production_coverage`, con `minSamples`.
+  - Métrica `agent_evals_coverage_production{suite}`.
+- **Temas sin cobertura**: las muestras no cubiertas se agrupan por similitud y se ordenan por prioridad, `tamaño × (1 + 2·tasa de fallo)`: un tema donde todo falla pesa más que uno frecuente donde todo pasa. Cada grupo incluye el caso más parecido.
+- **Herramientas sin casos**: herramientas que el agente usa en producción y que ningún caso exige ni prohíbe.
+- **Scorers que casi nunca aplican** (por ejemplo `conversation` 4/21): señal de que esa dimensión está poco probada.
+
+**Casos candidatos** (`agent-evals candidates generate|list|accept|reject`):
+
+1. `generate` propone un caso por cada tema sin cobertura y por cada fallo de producción no corregido por una persona. No repite temas ya propuestos.
+2. La propuesta trae una rúbrica, etiquetas y evidencia (cuántas muestras, cuántas fallaron, caso más parecido).
+   - **Offline, por reglas**: no inventa textos ni herramientas esperadas; sugerir lo que hizo el agente fijaría su comportamiento, correcto o no.
+   - **Live, con Claude**: propone `mustInclude`, `mustNotInclude` y `expectedTools`, solo de herramientas conocidas.
+3. Una persona **acepta, editando las expectativas**, o **rechaza con motivo**. Aceptar agrega el caso al dataset versionado (`dataset:write`, auditado). Un caso sin ninguna expectativa se rechaza.
+4. Como con cualquier cambio de dataset: regenera el baseline en el mismo PR.
+
+Limitación conocida: la similitud es léxica. "Quiero cancelar mi pedido" se parece a "Quiero un reembolso del pedido" (comparten "quiero" y "pedido") aunque la intención es otra. Es una cota optimista; en live se podría sustituir por embeddings detrás del mismo cálculo.
 
 ### Robustez: pruebas metamórficas y red teaming
 
@@ -209,6 +234,7 @@ Las trazas responden "por qué falló este caso"; las métricas y el drift respo
 | `agent_evals_case_tool_calls`       | histograma | suite, mode (pasos por ejecución)         |
 | `agent_evals_experiments_total`     | contador   | suite, verdict                            |
 | `agent_evals_robustness_rate`       | gauge      | suite, kind (última prueba metamórfica)   |
+| `agent_evals_coverage_production`   | gauge      | suite (tráfico reciente cubierto)         |
 | `agent_evals_score`                 | histograma | suite, mode, scorer                       |
 | `agent_evals_cost_total` (USD)      | contador   | suite, mode                               |
 | `agent_evals_run_pass_rate`         | gauge      | suite, mode                               |
@@ -286,6 +312,11 @@ pnpm evals storage status · pnpm evals storage import   # almacenamiento (archi
 | Método | Ruta                                                | Descripción                                                                              |
 | ------ | --------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | GET    | `/healthz`, `/api/config` (públicos), `/api/suites` | Salud, modo, modo de autenticación y suites                                              |
+| GET    | `/api/suites/:suite/coverage`                       | Cobertura del dataset frente a producción                                                |
+| POST   | `/api/suites/:suite/candidates/generate`            | Propone casos candidatos `{max}` (`run:start`)                                           |
+| GET    | `/api/candidates?suite=&status=`                    | Candidatos (`pending`, `accepted`, `rejected`)                                           |
+| POST   | `/api/candidates/:id/accept`                        | Acepta con ediciones y agrega al dataset (`dataset:write`)                               |
+| POST   | `/api/candidates/:id/reject`                        | Rechaza `{reason}` (`dataset:write`)                                                     |
 | GET    | `/api/me`                                           | Identidad, roles y permisos de la clave                                                  |
 | GET    | `/api/audit?limit=`                                 | Bitácora y verificación de la cadena (`audit:read`)                                      |
 | POST   | `/api/suites/:suite/runs`                           | Lanza una corrida (`{variant, tags, trials}` → 202 + `runId`)                            |

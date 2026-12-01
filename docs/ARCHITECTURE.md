@@ -41,6 +41,12 @@ MonitorProduction.health(suite)
   └─ assessDrift(): ventana reciente vs anterior → ok | alert | insufficient_data → gauge de salud
      (el servidor lo recalcula cada 30 s; Prometheus lo lee en /metrics)
 
+DatasetCoverage
+  ├─ report(suite): analyzeCoverage(casos, muestras recientes, última corrida) → cobertura, huecos agrupados,
+  │                 herramientas sin casos, scorers poco aplicados → gate + métrica
+  ├─ generate(suite): huecos + fallos de producción → CaseDrafter (reglas | Claude) → CandidateRepository
+  └─ accept/reject: toEvalCase(candidato, ediciones) → SuiteRepository.appendCase (auditado)
+
 Almacenamiento: los casos de uso dependen de puertos (RunRepository, SampleRepository,
 ExperimentRepository, ApiKeyStore, AuditLog). El composition root elige el backend:
   STORAGE=file     → JSON en DATA_DIR
@@ -83,6 +89,7 @@ CalibrateJudge.execute(suite)          ← meta-evaluación del juez
 - **Gates honestos.** Lo que no se puede medir (sin baseline, base 0, modos distintos) queda `skipped`, nunca `pass`. Offline y live jamás se comparan.
 - **Baseline en git y protegido.** Cambiar la referencia es un diff revisable; el CI no necesita base de datos. Promover una corrida que no pasa los gates exige `force` (ADR 0003).
 - **Trazas + métricas.** Las trazas (OTLP → Jaeger) explican un caso; las métricas (OTel → `/metrics` → Prometheus) muestran tendencias y alimentan alertas. Las métricas no llevan ids de caso, de corrida ni de traza, para no disparar la cardinalidad (ADR 0004).
+- **Dataset que sigue al tráfico real.** La cobertura se mide sin LLM (similitud de términos con entidades normalizadas); los huecos se convierten en candidatos que una persona decide (ADR 0012).
 - **Puertos con contrato verificado.** Memoria, archivos y PostgreSQL pasan la misma batería de tests; cambiar de backend es configuración, no código (ADR 0011).
 - **Seguridad por defecto.** Claves con roles de mínimo privilegio, identidad tomada de la clave, auditoría encadenada y límite de tasa en la ingesta. RBAC y cadena son dominio puro; la criptografía es un puerto (ADR 0010).
 - **Robustez sin escribir casos nuevos.** Relaciones metamórficas: la variante hereda las expectativas del caso. Las perturbaciones están controladas (un tipo de cambio a la vez) y son reproducibles (ADR 0009).

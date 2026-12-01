@@ -3,14 +3,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { DataStores } from '../../src/application/use-cases/storage-admin.js';
+import type { CaseCandidate } from '../../src/domain/coverage/candidate.js';
 import type { Experiment } from '../../src/domain/experiment/experiment.js';
 import type { ProductionSample } from '../../src/domain/production/production-sample.js';
 import type { ApiKeyRecord } from '../../src/domain/security/access.js';
 import { verifyChain } from '../../src/domain/security/audit.js';
+import { FileCandidateRepository } from '../../src/infrastructure/persistence/file/file-candidate-repository.js';
 import { FileExperimentRepository } from '../../src/infrastructure/persistence/file/file-experiment-repository.js';
 import { FileRunRepository } from '../../src/infrastructure/persistence/file/file-run-repository.js';
 import { FileSampleRepository } from '../../src/infrastructure/persistence/file/file-sample-repository.js';
 import {
+  InMemoryCandidateRepository,
   InMemoryExperimentRepository,
   InMemoryRunRepository,
   InMemorySampleRepository,
@@ -23,6 +26,7 @@ import {
 import {
   PostgresApiKeyStore,
   PostgresAuditLog,
+  PostgresCandidateRepository,
   PostgresExperimentRepository,
   PostgresRunRepository,
   PostgresSampleRepository,
@@ -66,6 +70,7 @@ const backends: Backend[] = [
         runs: new InMemoryRunRepository(),
         samples: new InMemorySampleRepository(),
         experiments: new InMemoryExperimentRepository(),
+        candidates: new InMemoryCandidateRepository(),
         keys: new InMemoryApiKeyStore(),
         audit: new InMemoryAuditLog(clock, nodeCrypto),
       }),
@@ -78,6 +83,7 @@ const backends: Backend[] = [
         runs: new FileRunRepository(join(dir, 'runs')),
         samples: new FileSampleRepository(join(dir, 'samples')),
         experiments: new FileExperimentRepository(join(dir, 'experiments')),
+        candidates: new FileCandidateRepository(join(dir, 'candidates')),
         keys: new FileApiKeyStore(join(dir, 'keys.json')),
         audit: new FileAuditLog(join(dir, 'audit', 'audit.jsonl'), clock, nodeCrypto),
       };
@@ -95,6 +101,7 @@ const backends: Backend[] = [
               runs: new PostgresRunRepository(db.pool),
               samples: new PostgresSampleRepository(db.pool),
               experiments: new PostgresExperimentRepository(db.pool),
+              candidates: new PostgresCandidateRepository(db.pool),
               keys: new PostgresApiKeyStore(db.pool),
               audit: new PostgresAuditLog(db.pool, clock, nodeCrypto),
             };
@@ -172,6 +179,35 @@ describe.each(backends)('contrato de almacenamiento: $name', (backend) => {
     expect((await experiments.list({ suite: 'a' })).map((e) => e.id)).toEqual(['e2', 'e1']);
   });
 
+  it('candidatos: upsert de estado, filtros por suite y estado, orden', async () => {
+    const { candidates } = await backend.make();
+    const cand = (
+      id: string,
+      suite: string,
+      minute: number,
+      status: CaseCandidate['status'],
+    ): CaseCandidate => ({
+      id,
+      suite,
+      status,
+      source: 'coverage_gap',
+      input: `consulta ${id}`,
+      draft: { rubric: 'r', tags: ['candidate'], mustInclude: ['x'] },
+      evidence: { sampleIds: ['s1', 's2'], size: 2, failRate: 0.5, nearestCaseId: 'c1', similarity: 0.12 },
+      drafter: 'rules',
+      createdAt: at(minute),
+    });
+    await candidates.save(cand('c1', 'a', 1, 'pending'));
+    await candidates.save(cand('c2', 'a', 2, 'pending'));
+    await candidates.save(cand('c3', 'b', 3, 'pending'));
+    await candidates.save({ ...cand('c1', 'a', 1, 'accepted'), decidedBy: 'ana', caseId: 'cand-x' });
+    expect(await candidates.findById('c1')).toMatchObject({ status: 'accepted', decidedBy: 'ana' });
+    expect((await candidates.list({ suite: 'a' })).map((c) => c.id)).toEqual(['c2', 'c1']);
+    expect((await candidates.list({ suite: 'a', status: 'pending' })).map((c) => c.id)).toEqual(['c2']);
+    expect((await candidates.list({ status: 'pending', limit: 1 })).map((c) => c.id)).toEqual(['c3']);
+    expect(await candidates.findById('c2')).toEqual(cand('c2', 'a', 2, 'pending'));
+  });
+
   it('claves: alta, revocación (upsert) y búsqueda por id', async () => {
     const { keys } = await backend.make();
     const key: ApiKeyRecord = { id: 'k1', name: 'ana', roles: ['reviewer'], keyHash: 'h', createdAt: at(1) };
@@ -223,7 +259,7 @@ describe.skipIf(!PG_URL)('PostgreSQL: migraciones y restricciones', () => {
     const schema = `contract_mig_${process.pid}_${Date.now().toString(36)}`;
     const db = await openDatabase(PG_URL ?? '', { schema, max: 2 });
     databases.push({ db, schema });
-    expect(await db.schemaVersion()).toBe(1);
+    expect(await db.schemaVersion()).toBe(2);
     expect(await migrate(db.pool)).toEqual([]); // nada pendiente
 
     const keys = new PostgresApiKeyStore(db.pool);

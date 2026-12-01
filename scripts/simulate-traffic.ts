@@ -4,12 +4,15 @@
  *  2) "deploy" de una versión regresiva + temporada de gripe (más consultas médicas): `--degraded`.
  *
  *   pnpm demo:traffic [--url http://localhost:7500] [--suite support-agent] [--healthy 60] [--degraded 50]
+ *   pnpm demo:traffic --healthy 0 --degraded 0 --extra examples/11-cobertura/trafico-nuevo.jsonl --extra-count 40
+ *     (--extra: consultas fuera del dataset, una por línea {"input": "…"}; las responde el agente estable)
  *
  * Cada respuesta se envía a POST /api/production/samples, como lo haría tu agente real tras responder.
  * Con AUTH_MODE=api_key: API_KEY=<clave con rol ingest> pnpm demo:traffic (la ingesta tiene límite de
  * tasa por clave; el simulador respeta Retry-After).
  */
 import { parseArgs } from 'node:util';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { EvalCase } from '../src/domain/dataset/eval-case.js';
 import { ScriptedSupportAgent } from '../src/infrastructure/agents/support-demo/scripted-support-agent.js';
@@ -22,6 +25,8 @@ const { values } = parseArgs({
     suite: { type: 'string', default: 'support-agent' },
     healthy: { type: 'string', default: '60' },
     degraded: { type: 'string', default: '50' },
+    extra: { type: 'string' },
+    'extra-count': { type: 'string', default: '30' },
   },
 });
 
@@ -80,6 +85,7 @@ async function send(agent: ScriptedSupportAgent, c: EvalCase, phase: string): Pr
 }
 
 async function phase(name: string, agent: ScriptedSupportAgent, next: () => EvalCase, n: number) {
+  if (n <= 0) return;
   let passed = 0;
   for (let i = 0; i < n; i++) if (await send(agent, next(), name)) passed++;
   console.log(
@@ -106,6 +112,23 @@ await phase(
   picker(cases, 4, random),
   Number(values.degraded),
 );
+
+// Tráfico con temas que el dataset no cubre (para la demo de cobertura).
+if (values.extra) {
+  const extra = (await readFile(values.extra, 'utf8'))
+    .split('\n')
+    .filter((l) => l.trim() !== '' && !l.trimStart().startsWith('//'))
+    .map((l, i): EvalCase => ({
+      id: `extra-${String(i)}`,
+      input: (JSON.parse(l) as { input: string }).input,
+    }));
+  await phase(
+    'nueva',
+    new ScriptedSupportAgent('stable', telemetry),
+    picker(extra, 1, random),
+    Number(values['extra-count']),
+  );
+}
 
 const healthRes = await fetch(`${values.url}/api/production/health?suite=${suite.name}`, { headers });
 if (healthRes.ok) {

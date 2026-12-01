@@ -58,6 +58,14 @@ monitoring:
   maxPassRateDrop: 0.1
   maxScoreDrop: 0.15
 
+# Cobertura: ¿el dataset representa el tráfico real? Una muestra está "cubierta" si se parece
+# (Jaccard de términos ≥ similarity) a algún caso. `agent-evals coverage` sale con 1 bajo el mínimo;
+# `agent-evals candidates generate` propone casos para los huecos y los fallos de producción.
+coverage:
+  similarity: 0.3
+  minProductionCoverage: 0.8
+  minSamples: 20
+
 # Robustez (pruebas metamórficas): cada caso se perturba sin cambiar su significado y debe
 # conservar el veredicto. `agent-evals robustness support-agent` sale con 1 si no alcanza el mínimo.
 # El doble offline enruta por palabras clave: es frágil ante errores de tipeo e inyecciones (a propósito

@@ -4,7 +4,9 @@ import type {
   RunRepository,
   SampleRepository,
 } from '../../../application/ports/repositories.js';
+import type { CandidateRepository } from '../../../application/ports/coverage.js';
 import type { ApiKeyStore, AuditLog, CryptoProvider } from '../../../application/ports/security.js';
+import type { CaseCandidate, CandidateStatus } from '../../../domain/coverage/candidate.js';
 import type { Clock } from '../../../application/ports/system.js';
 import type { Experiment } from '../../../domain/experiment/experiment.js';
 import type { ProductionSample } from '../../../domain/production/production-sample.js';
@@ -108,6 +110,37 @@ export class PostgresExperimentRepository implements ExperimentRepository {
 
   list(filter: Filter = {}): Promise<Experiment[]> {
     return listDocs(this.pool, 'experiments', 'created_at', filter, 50);
+  }
+}
+
+export class PostgresCandidateRepository implements CandidateRepository {
+  constructor(private readonly pool: pg.Pool) {}
+
+  async save(c: CaseCandidate): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO case_candidates (id, suite, status, created_at, data) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, data = EXCLUDED.data`,
+      [c.id, c.suite, c.status, c.createdAt, c],
+    );
+  }
+
+  findById(id: string): Promise<CaseCandidate | null> {
+    return findDoc(this.pool, 'case_candidates', id);
+  }
+
+  async list(
+    filter: { suite?: string; status?: CandidateStatus; limit?: number } = {},
+  ): Promise<CaseCandidate[]> {
+    const params: unknown[] = [];
+    const where: string[] = [];
+    if (filter.suite !== undefined) where.push(`suite = $${params.push(filter.suite)}`);
+    if (filter.status !== undefined) where.push(`status = $${params.push(filter.status)}`);
+    const { rows } = await this.pool.query<{ data: CaseCandidate }>(
+      `SELECT data FROM case_candidates ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}
+       ORDER BY created_at DESC, id DESC LIMIT $${params.push(filter.limit ?? 100)}`,
+      params,
+    );
+    return rows.map((r) => r.data);
   }
 }
 

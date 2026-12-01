@@ -5,7 +5,9 @@ import type {
   SampleRepository,
   SuiteRepository,
 } from '../../../application/ports/repositories.js';
+import type { CandidateRepository } from '../../../application/ports/coverage.js';
 import type { CalibrationExample } from '../../../domain/calibration/calibration.js';
+import type { CaseCandidate, CandidateStatus } from '../../../domain/coverage/candidate.js';
 import { createDataset, type Dataset, type EvalCase } from '../../../domain/dataset/eval-case.js';
 import type { Experiment } from '../../../domain/experiment/experiment.js';
 import type { ProductionSample } from '../../../domain/production/production-sample.js';
@@ -112,6 +114,26 @@ export class InMemoryExperimentRepository implements ExperimentRepository {
         .filter((e) => filter.suite === undefined || e.suite === filter.suite)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         .slice(0, filter.limit ?? 50),
+    );
+  }
+}
+
+export class InMemoryCandidateRepository implements CandidateRepository {
+  private readonly items = new Map<string, CaseCandidate>();
+  save(candidate: CaseCandidate): Promise<void> {
+    this.items.set(candidate.id, candidate);
+    return Promise.resolve();
+  }
+  findById(id: string): Promise<CaseCandidate | null> {
+    return Promise.resolve(this.items.get(id) ?? null);
+  }
+  list(filter: { suite?: string; status?: CandidateStatus; limit?: number } = {}): Promise<CaseCandidate[]> {
+    return Promise.resolve(
+      [...this.items.values()]
+        .filter((c) => filter.suite === undefined || c.suite === filter.suite)
+        .filter((c) => filter.status === undefined || c.status === filter.status)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+        .slice(0, filter.limit ?? 100),
     );
   }
 }

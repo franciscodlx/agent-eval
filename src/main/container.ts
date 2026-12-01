@@ -15,6 +15,9 @@ import { RunRobustness } from '../application/use-cases/run-robustness.js';
 import { AccessControl, AuditTrail } from '../application/use-cases/access-control.js';
 import { RunSuite } from '../application/use-cases/run-suite.js';
 import { StorageAdmin, type DataStores } from '../application/use-cases/storage-admin.js';
+import { DatasetCoverage } from '../application/use-cases/dataset-coverage.js';
+import { ClaudeDrafter, RuleBasedDrafter } from '../infrastructure/coverage/drafters.js';
+import { FileCandidateRepository } from '../infrastructure/persistence/file/file-candidate-repository.js';
 import { DefaultAgentResolver } from '../infrastructure/agents/agent-resolver.js';
 import { ClaudeJudge } from '../infrastructure/judges/claude-judge.js';
 import { HeuristicJudge } from '../infrastructure/judges/heuristic-judge.js';
@@ -31,6 +34,7 @@ import { openDatabase, type Database } from '../infrastructure/persistence/postg
 import {
   PostgresApiKeyStore,
   PostgresAuditLog,
+  PostgresCandidateRepository,
   PostgresExperimentRepository,
   PostgresRunRepository,
   PostgresSampleRepository,
@@ -57,6 +61,7 @@ function fileStores(dataDir: string): DataStores {
     runs: new FileRunRepository(resolve(join(dataDir, 'runs'))),
     samples: new FileSampleRepository(resolve(join(dataDir, 'samples'))),
     experiments: new FileExperimentRepository(resolve(join(dataDir, 'experiments'))),
+    candidates: new FileCandidateRepository(resolve(join(dataDir, 'candidates'))),
     keys: new FileApiKeyStore(resolve(join(dataDir, 'api-keys.json'))),
     audit: new FileAuditLog(resolve(join(dataDir, 'audit', 'audit.jsonl')), systemClock, nodeCrypto),
   };
@@ -67,6 +72,7 @@ function postgresStores(db: Database): DataStores {
     runs: new PostgresRunRepository(db.pool),
     samples: new PostgresSampleRepository(db.pool),
     experiments: new PostgresExperimentRepository(db.pool),
+    candidates: new PostgresCandidateRepository(db.pool),
     keys: new PostgresApiKeyStore(db.pool),
     audit: new PostgresAuditLog(db.pool, systemClock, nodeCrypto),
   };
@@ -100,6 +106,9 @@ export async function buildContainer(config: Config, logger: Logger): Promise<Co
   const pairwiseJudge: PairwiseJudge = client
     ? new ClaudePairwiseJudge(client, config.JUDGE_MODEL, config.JUDGE_EFFORT)
     : new HeuristicPairwiseJudge();
+  const drafter = client
+    ? new ClaudeDrafter(client, config.JUDGE_MODEL, config.JUDGE_EFFORT)
+    : new RuleBasedDrafter();
   const perturber = client
     ? new ClaudePerturber(client, config.JUDGE_MODEL, config.JUDGE_EFFORT)
     : new RuleBasedPerturber();
@@ -152,6 +161,16 @@ export async function buildContainer(config: Config, logger: Logger): Promise<Co
     review: new ReviewProduction(suites, samples, systemClock, metrics.recorder),
     access: new AccessControl(stores.keys, nodeCrypto, systemClock),
     audit: new AuditTrail(stores.audit, nodeCrypto),
+    coverage: new DatasetCoverage(
+      suites,
+      samples,
+      runs,
+      stores.candidates,
+      drafter,
+      systemClock,
+      timestampIds,
+      metrics.recorder,
+    ),
     storage: new StorageAdmin(
       db ? 'postgres' : 'file',
       stores,

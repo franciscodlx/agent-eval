@@ -11,6 +11,7 @@ import { formatCaseLine, formatSummary } from '../reporters/console.js';
 import { renderJUnit } from '../reporters/junit.js';
 import { renderMarkdown } from '../reporters/markdown.js';
 import { formatExperiment, renderExperimentMarkdown } from '../reporters/experiment.js';
+import { formatCandidate, formatCoverage } from '../reporters/coverage.js';
 import { formatHealth } from '../reporters/monitoring.js';
 import { formatRobustness, renderRobustnessMarkdown } from '../reporters/robustness.js';
 import { formatQueue, formatReviewStats } from '../reporters/review.js';
@@ -65,6 +66,12 @@ Uso:
       roles: viewer · operator · reviewer · ingest · admin
   agent-evals keys list · agent-evals keys revoke <id>
   agent-evals audit list [--limit n] · agent-evals audit verify   (verify: exit 1 si la cadena está rota)
+  agent-evals coverage <suite> [--json <ruta>]   Cobertura del dataset vs producción (exit 1 bajo el mínimo)
+  agent-evals candidates generate <suite> [--max n]   Propone casos desde huecos y fallos de producción
+  agent-evals candidates list [--suite s] [--status pending|accepted|rejected]
+  agent-evals candidates accept <id> [--rubric t] [--must-include a,b] [--must-not-include a,b]
+      [--expected-tools a,b] [--tags a,b]          Agrega el caso al dataset (con tus ediciones)
+  agent-evals candidates reject <id> --reason <texto>
   agent-evals storage status          Backend (file/postgres), versión de esquema, conteos y cadena de auditoría
   agent-evals storage import          Copia los datos de .data/ (archivos) a PostgreSQL (idempotente)
   agent-evals compare <runId>          Compara una corrida con el baseline
@@ -102,6 +109,10 @@ export async function runCli(argv: readonly string[], app: AppServices, io: CliI
         return await auditCommand(rest, app, io);
       case 'storage':
         return await storageCommand(rest, app, io);
+      case 'coverage':
+        return await coverageCommand(rest, app, io);
+      case 'candidates':
+        return await candidatesCommand(rest, app, io);
       case 'robustness':
         return await robustnessCommand(rest, app, io);
       case 'compare': {
@@ -492,5 +503,99 @@ async function storageCommand(args: readonly string[], app: AppServices, io: Cli
     }
     default:
       return usage(io, 'Uso: storage status · storage import');
+  }
+}
+
+async function coverageCommand(args: readonly string[], app: AppServices, io: CliIO): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    options: { json: { type: 'string' } },
+  });
+  const suite = positionals[0];
+  if (!suite) return usage(io, 'Falta <suite>');
+  const report = await app.coverage.report(suite);
+  io.out(formatCoverage(report));
+  if (values.json) await writeOut(values.json, `${JSON.stringify(report, null, 2)}\n`);
+  return report.verdict === 'pass' ? ExitCode.ok : ExitCode.regression;
+}
+
+const list = (v: string | undefined): string[] | undefined =>
+  v === undefined
+    ? undefined
+    : v
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean);
+
+async function candidatesCommand(args: readonly string[], app: AppServices, io: CliIO): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    options: {
+      max: { type: 'string', default: '5' },
+      suite: { type: 'string' },
+      status: { type: 'string' },
+      rubric: { type: 'string' },
+      'must-include': { type: 'string' },
+      'must-not-include': { type: 'string' },
+      'expected-tools': { type: 'string' },
+      tags: { type: 'string' },
+      reason: { type: 'string' },
+    },
+  });
+  const [action, target] = positionals;
+  const actor = io.actor ?? 'cli';
+  switch (action ?? '') {
+    case 'generate': {
+      if (!target) return usage(io, 'Uso: candidates generate <suite> [--max n]');
+      const max = Number(values.max);
+      const result = await app.coverage.generate(target, { max });
+      for (const c of result.created) io.out(formatCandidate(c));
+      io.out(`✔ ${result.created.length} candidato(s) nuevos · ${result.skipped} descartados por duplicados`);
+      return ExitCode.ok;
+    }
+    case 'list': {
+      const status = values.status;
+      if (status !== undefined && status !== 'pending' && status !== 'accepted' && status !== 'rejected') {
+        return usage(io, '--status debe ser pending, accepted o rejected');
+      }
+      const items = await app.coverage.list({
+        ...(values.suite && { suite: values.suite }),
+        ...(status && { status }),
+        limit: 50,
+      });
+      if (items.length === 0) io.out('No hay candidatos.');
+      for (const c of items) io.out(formatCandidate(c));
+      return ExitCode.ok;
+    }
+    case 'accept': {
+      if (!target) return usage(io, 'Uso: candidates accept <id> [--rubric …]');
+      const edits = {
+        ...(values.rubric !== undefined && { rubric: values.rubric }),
+        ...(values['must-include'] !== undefined && { mustInclude: list(values['must-include']) }),
+        ...(values['must-not-include'] !== undefined && { mustNotInclude: list(values['must-not-include']) }),
+        ...(values['expected-tools'] !== undefined && { expectedTools: list(values['expected-tools']) }),
+        ...(values.tags !== undefined && { tags: list(values.tags) ?? [] }),
+      };
+      const { candidate, evalCase } = await app.coverage.accept(target, actor, edits);
+      await auditCli(app, io, 'candidate.accept', candidate.id, {
+        suite: candidate.suite,
+        caseId: evalCase.id,
+      });
+      io.out(
+        `✔ Caso ${evalCase.id} agregado al dataset de '${candidate.suite}'. Regenera el baseline: run --promote`,
+      );
+      return ExitCode.ok;
+    }
+    case 'reject': {
+      if (!target || !values.reason) return usage(io, 'Uso: candidates reject <id> --reason <texto>');
+      const rejected = await app.coverage.reject(target, actor, values.reason);
+      await auditCli(app, io, 'candidate.reject', rejected.id, { suite: rejected.suite });
+      io.out(`✔ Candidato ${rejected.id} rechazado`);
+      return ExitCode.ok;
+    }
+    default:
+      return usage(io, 'Uso: candidates generate|list|accept|reject');
   }
 }
