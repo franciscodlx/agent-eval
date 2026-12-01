@@ -15,6 +15,8 @@ export interface EvalMetrics {
     readonly result: 'pass' | 'fail' | 'error';
     readonly latencyMs: number;
     readonly costUsd: number;
+    /** Llamadas a herramientas de la ejecución (longitud de la trayectoria). */
+    readonly toolCalls: number;
     readonly scores: readonly Score[];
   }): void;
   runFinished(e: { readonly suite: string; readonly mode: RunMode; readonly passRate: number }): void;

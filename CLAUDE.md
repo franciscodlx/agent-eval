@@ -5,7 +5,7 @@ Plataforma de evals y observabilidad de agentes (Node 22 + TypeScript estricto, 
 ## Comandos
 
 - `pnpm check` — typecheck + lint + prettier + tests. Debe quedar verde antes de dar algo por terminado.
-- `pnpm evals run <suite> [--variant regressed|flaky] [--trials N] [--promote]` — CLI (exit 1 = regresión).
+- `pnpm evals run <suite> [--variant regressed|flaky|sloppy] [--trials N] [--promote]` — CLI (exit 1 = regresión).
 - `pnpm evals calibrate <suite>` — juez vs etiquetas humanas (exit 1 = juez no calibrado).
 - `docker compose up -d --build` — dashboard :7500 + Jaeger :16686 (OTLP :4318) + Prometheus :9090.
 - `pnpm demo:traffic` — simula tráfico de producción sano y luego degradado (dispara el drift).
@@ -17,6 +17,7 @@ Plataforma de evals y observabilidad de agentes (Node 22 + TypeScript estricto, 
 ## Reglas
 
 - Clean Architecture: `domain` puro → `application` (casos de uso + puertos) → `infrastructure` / `presentation` → `main`. ESLint falla si se cruza una frontera.
+- Trayectorias: los casos con herramientas deben declarar `expectedTrajectory` (orden + argumentos clave). Usa `strict` con `steps: []` para "no debe llamar herramientas". En las trazas solo van los nombres de herramientas, nunca los argumentos.
 - Un scorer nuevo necesita: variante en `ScorerSpec` (dominio), esquema Zod en `suite-schema.ts`, rama en `ScorerFactory` y tests.
 - Un gate que no se puede medir es `skipped`, nunca `pass`. Offline y live no se comparan.
 - Los baselines (`evals/baselines/`) se commitean. Si cambias la suite, el dataset, el prompt o el modelo, regenera el baseline con `--promote` en el mismo PR. Promover una corrida que no pasa los gates exige `--force`/`{force: true}`: no lo uses para "arreglar" un CI rojo.

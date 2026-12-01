@@ -2,6 +2,7 @@ import type { AgentOutput } from '../agent/agent-output.js';
 import { mean, percentile, round } from '../shared/stats.js';
 import type { Score } from '../scoring/score.js';
 import { DomainError } from '../shared/errors.js';
+import { countRedundant } from '../trajectory/trajectory.js';
 
 export type RunMode = 'live' | 'offline';
 export type RunStatus = 'running' | 'completed' | 'failed';
@@ -79,6 +80,10 @@ export interface RunSummary {
   readonly attemptPassRate: number;
   /** Casos con resultados mixtos entre repeticiones. */
   readonly flaky: number;
+  /** Llamadas a herramientas por ejecución (ausente en corridas anteriores a la v0.5). */
+  readonly avgToolCalls?: number;
+  /** Llamadas idénticas a una anterior en la misma ejecución (pasos desperdiciados). */
+  readonly redundantToolCalls?: number;
 }
 
 /** Contexto reproducible de la corrida: qué se evaluó, en qué commit y con qué modelos. */
@@ -152,5 +157,10 @@ export function summarize(results: readonly CaseResult[]): RunSummary {
     attemptPassRate:
       attempts.length === 0 ? 0 : round(attempts.filter((a) => a.passed).length / attempts.length),
     flaky: results.filter(isFlaky).length,
+    avgToolCalls:
+      attempts.length === 0
+        ? 0
+        : round(attempts.reduce((acc, a) => acc + (a.output?.toolCalls.length ?? 0), 0) / attempts.length),
+    redundantToolCalls: attempts.reduce((acc, a) => acc + countRedundant(a.output?.toolCalls ?? []), 0),
   };
 }

@@ -455,3 +455,11 @@ textarea {
     grid-template-columns: 1fr;
   }
 }
+
+/* Trayectoria de herramientas */
+.trajectory {
+  margin: 0.25rem 0 0;
+  padding-left: 1.5rem;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}

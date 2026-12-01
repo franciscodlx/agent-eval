@@ -120,6 +120,7 @@ export class RunSuite {
               result: attempt.error !== undefined ? 'error' : attempt.passed ? 'pass' : 'fail',
               latencyMs: attempt.latencyMs,
               costUsd: attempt.output?.costUsd ?? 0,
+              toolCalls: attempt.output?.toolCalls.length ?? 0,
               scores: attempt.scores,
             });
             attempts.push(attempt);
@@ -190,6 +191,9 @@ export class RunSuite {
             'eval.passed': passed,
             'eval.latency_ms': latencyMs,
             'eval.cost_usd': output.costUsd,
+            // Trayectoria: nombres en orden (sin argumentos, que pueden tener datos personales).
+            'eval.tool_calls': output.toolCalls.length,
+            'eval.trajectory': output.toolCalls.map((t) => t.name).join(' > '),
             'eval.output': telemetry.captureContent ? output.text.slice(0, OUTPUT_ATTR_MAX) : undefined,
             ...Object.fromEntries(
               scores.filter((s) => s.skipped !== true).map((s) => [`eval.score.${s.scorer}`, s.value]),

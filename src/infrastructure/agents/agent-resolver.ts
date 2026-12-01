@@ -6,10 +6,14 @@ import { DomainError } from '../../domain/shared/errors.js';
 import type { AgentSpec } from '../../domain/suite/suite.js';
 import { HttpAgent } from './http-agent.js';
 import { ClaudeSupportAgent, type Effort } from './support-demo/claude-support-agent.js';
-import { REGRESSED_SYSTEM_PROMPT, SUPPORT_SYSTEM_PROMPT } from './support-demo/system-prompt.js';
+import {
+  REGRESSED_SYSTEM_PROMPT,
+  SLOPPY_SYSTEM_PROMPT,
+  SUPPORT_SYSTEM_PROMPT,
+} from './support-demo/system-prompt.js';
 import { ScriptedSupportAgent } from './support-demo/scripted-support-agent.js';
 
-const VARIANTS = ['stable', 'regressed', 'flaky'] as const;
+const VARIANTS = ['stable', 'regressed', 'flaky', 'sloppy'] as const;
 type Variant = (typeof VARIANTS)[number];
 const isVariant = (v: string): v is Variant => (VARIANTS as readonly string[]).includes(v);
 
@@ -39,7 +43,12 @@ export class DefaultAgentResolver implements AgentResolver {
         }
         if (mode === 'live' && client) {
           // En live no hace falta simular inestabilidad: el modelo real ya es no determinista.
-          const prompt = variant === 'regressed' ? REGRESSED_SYSTEM_PROMPT : SUPPORT_SYSTEM_PROMPT;
+          const prompt =
+            variant === 'regressed'
+              ? REGRESSED_SYSTEM_PROMPT
+              : variant === 'sloppy'
+                ? SLOPPY_SYSTEM_PROMPT
+                : SUPPORT_SYSTEM_PROMPT;
           return new ClaudeSupportAgent(client, model, effort, prompt, variant, telemetry);
         }
         return new ScriptedSupportAgent(variant, telemetry);

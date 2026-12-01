@@ -8,6 +8,7 @@ import type { EvalMetrics } from '../../application/ports/metrics.js';
 import type { HealthStatus } from '../../domain/production/drift.js';
 
 const SCORE_BUCKETS = [0.1, 0.25, 0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 0.95, 1];
+const TOOL_CALL_BUCKETS = [0, 1, 2, 3, 4, 5, 6, 8, 10, 15, 20];
 const LATENCY_BUCKETS_MS = [100, 250, 500, 1_000, 2_500, 5_000, 10_000, 20_000, 45_000, 90_000];
 const HEALTH_VALUE: Record<HealthStatus, number> = { ok: 0, alert: 1, insufficient_data: -1 };
 
@@ -38,6 +39,7 @@ export function setupMetrics(config: { serviceName: string; serviceVersion: stri
       histogram('agent_evals.score', SCORE_BUCKETS),
       histogram('agent_evals.online.score', SCORE_BUCKETS),
       histogram('agent_evals.case.duration', LATENCY_BUCKETS_MS),
+      histogram('agent_evals.case.tool_calls', TOOL_CALL_BUCKETS),
     ],
   });
   return {
@@ -53,6 +55,7 @@ export function setupMetrics(config: { serviceName: string; serviceVersion: stri
 export class OtelEvalMetrics implements EvalMetrics {
   private readonly attempts;
   private readonly duration;
+  private readonly toolCalls;
   private readonly cost;
   private readonly score;
   private readonly onlineSamples;
@@ -68,6 +71,9 @@ export class OtelEvalMetrics implements EvalMetrics {
     this.duration = meter.createHistogram('agent_evals.case.duration', {
       description: 'Latencia del agente por ejecución de caso',
       unit: 'ms',
+    });
+    this.toolCalls = meter.createHistogram('agent_evals.case.tool_calls', {
+      description: 'Llamadas a herramientas por ejecución (longitud de la trayectoria)',
     });
     this.cost = meter.createCounter('agent_evals.cost', {
       description: 'Costo acumulado del agente bajo prueba',
@@ -106,6 +112,7 @@ export class OtelEvalMetrics implements EvalMetrics {
     const attrs = { suite: e.suite, mode: e.mode };
     this.attempts.add(1, { ...attrs, result: e.result });
     this.duration.record(e.latencyMs, attrs);
+    if (e.result !== 'error') this.toolCalls.record(e.toolCalls, attrs);
     if (e.costUsd > 0) this.cost.add(e.costUsd, attrs);
     for (const s of e.scores) {
       if (s.skipped !== true) this.score.record(s.value, { ...attrs, scorer: s.scorer });

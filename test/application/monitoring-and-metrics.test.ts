@@ -85,6 +85,7 @@ describe('exposición Prometheus y API de monitoreo', () => {
       result: 'pass',
       latencyMs: 120,
       costUsd: 0.01,
+      toolCalls: 2,
       scores: [{ scorer: 'quality', value: 0.9, passed: true, reason: '' }],
     });
     metrics.recorder.runFinished({ suite: 'demo', mode: 'offline', passRate: 0.95 });
@@ -95,6 +96,7 @@ describe('exposición Prometheus y API de monitoreo', () => {
     const res = await request(http).get('/metrics');
     expect(res.status).toBe(200);
     expect(res.text).toMatch(/agent_evals_case_attempts_total\{[^}]*result="pass"[^}]*\} 1/);
+    expect(res.text).toMatch(/agent_evals_case_tool_calls_sum\{[^}]*\} 2/);
     expect(res.text).toMatch(/agent_evals_score_bucket\{[^}]*scorer="quality"/);
     expect(res.text).toMatch(/agent_evals_run_pass_rate\{[^}]*\} 0\.95/);
     expect(res.text).toMatch(/agent_evals_online_samples_total\{[^}]*result="fail"/);

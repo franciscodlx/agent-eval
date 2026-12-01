@@ -1,4 +1,5 @@
 import { DomainError } from '../shared/errors.js';
+import type { ExpectedTrajectory } from '../trajectory/trajectory.js';
 
 /**
  * Un caso de prueba. Todas las expectativas son opcionales: cada scorer decide si aplica
@@ -11,6 +12,8 @@ export interface EvalCase {
   readonly expected?: string;
   readonly expectedTools?: readonly string[];
   readonly forbiddenTools?: readonly string[];
+  /** Secuencia de herramientas (con argumentos) que el agente debe seguir. */
+  readonly expectedTrajectory?: ExpectedTrajectory;
   readonly mustInclude?: readonly string[];
   readonly mustNotInclude?: readonly string[];
   /** Criterios específicos de este caso; se suman a la rúbrica general del juez. */

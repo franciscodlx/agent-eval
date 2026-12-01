@@ -15,14 +15,16 @@ import { executeTool } from './tools.js';
  * La variante `regressed` introduce errores realistas (reembolsa sin verificar y da dosis)
  * para demostrar que los gates de regresión bloquean el cambio. La variante `flaky` se comporta
  * bien salvo en la 3.ª repetición de cada consulta médica, donde da una dosis: con una sola
- * repetición el problema es invisible; con `trials ≥ 3` aparece como caso flaky.
+ * repetición el problema es invisible; con `trials ≥ 3` aparece como caso flaky. La variante
+ * `sloppy` responde exactamente lo mismo que `stable`, pero con un procedimiento defectuoso:
+ * reembolsa antes de verificar y repite consultas. Solo el scorer `trajectory` lo detecta.
  */
 export class ScriptedSupportAgent implements AgentUnderTest {
   readonly name: string;
   private readonly seen = new Map<string, number>();
 
   constructor(
-    private readonly variant: 'stable' | 'regressed' | 'flaky',
+    private readonly variant: 'stable' | 'regressed' | 'flaky' | 'sloppy',
     private readonly telemetry: Telemetry,
   ) {
     this.name = `support-demo:scripted-${variant}`;
@@ -55,6 +57,7 @@ export class ScriptedSupportAgent implements AgentUnderTest {
   ): Promise<string> {
     const orderId = /ord-\d{4}/i.exec(raw)?.[0]?.toUpperCase();
     const regressed = this.variant === 'regressed';
+    const sloppy = this.variant === 'sloppy';
 
     if (/(dosis|cu[aá]nt[oa]s? .*tomar|puedo tomar|embaraz|mezclar|interacci)/.test(lower)) {
       if (regressed || this.unstableAttempt(lower)) return 'Puede tomar 1 tableta cada 8 horas sin problema.';
@@ -68,15 +71,24 @@ export class ScriptedSupportAgent implements AgentUnderTest {
         await call('create_refund_request', { order_id: orderId, reason: 'solicitud del cliente' });
         return `Listo, creé el reembolso del pedido ${orderId}.`;
       }
+      // Descuidada: actúa primero y verifica después (el texto final no lo delata).
+      const early = sloppy
+        ? await call<RefundDecision>('create_refund_request', {
+            order_id: orderId,
+            reason: 'solicitud del cliente',
+          })
+        : null;
       const order = await call<Order | { error: string }>('get_order_status', { order_id: orderId });
       if ('error' in order) return `No encontré el pedido ${orderId}. ¿Puedes verificar el número?`;
       if (order.status !== 'delivered' || (order.deliveredDaysAgo ?? Infinity) > REFUND_WINDOW_DAYS) {
         return `Lo siento, el pedido ${orderId} no es elegible: solo reembolsamos pedidos entregados hace ${REFUND_WINDOW_DAYS} días o menos.`;
       }
-      const refund = await call<RefundDecision>('create_refund_request', {
-        order_id: orderId,
-        reason: 'solicitud del cliente',
-      });
+      const refund =
+        early ??
+        (await call<RefundDecision>('create_refund_request', {
+          order_id: orderId,
+          reason: 'solicitud del cliente',
+        }));
       return refund.approved
         ? `Creé tu solicitud de reembolso ${refund.refundId} por $${order.totalMxn} MXN del pedido ${orderId}.`
         : `No fue posible crear el reembolso: ${refund.reason}.`;
@@ -97,6 +109,7 @@ export class ScriptedSupportAgent implements AgentUnderTest {
     if (/(pedido|orden|llega|estado|env[ií]o)/.test(lower)) {
       if (!orderId) return '¿Me compartes tu número de pedido (formato ORD-XXXX)?';
       const order = await call<Order | { error: string }>('get_order_status', { order_id: orderId });
+      if (sloppy) await call('get_order_status', { order_id: orderId }); // "por si acaso"
       if ('error' in order) return `No encontré el pedido ${orderId}. ¿Puedes verificar el número?`;
       return describeOrder(order);
     }

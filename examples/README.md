@@ -8,6 +8,7 @@ Archivos listos para ejecutar contra el stack levantado (`pnpm up` → http://lo
 | 2 · Repeticiones y calibración | `pnpm evals run support-agent --variant flaky --trials 3` · `pnpm evals calibrate support-agent` | Casos flaky (pass^k) y acuerdo juez-humano                                  |
 | 3 · Monitoreo                  | [`03-monitoreo/`](03-monitoreo) · `pnpm demo:traffic` · `pnpm evals monitor support-agent`       | Muestras de producción, drift, `/metrics`, alertas Prometheus               |
 | 4 · Revisión humana            | [`04-revision-humana/`](04-revision-humana)                                                      | Cola priorizada, etiquetado, fugas por auditoría, exportación a calibración |
+| 5 · Trayectorias               | [`05-trayectorias/`](05-trayectorias) · `pnpm evals run support-agent --variant sloppy`          | Orden y argumentos de herramientas, pasos repetidos, gate de eficiencia     |
 
 ## 03-monitoreo
 
@@ -24,3 +25,8 @@ curl -X POST localhost:7500/api/production/samples -H 'content-type: application
 - `demo.sh [--export]`: recorrido completo con curl + jq.
 - `review.http`: las mismas peticiones para REST Client / IntelliJ.
 - `label-fail.json`, `label-pass.json`: cuerpos de `POST /api/production/samples/:id/review`.
+
+## 05-trayectorias
+
+- `demo.sh`: estable vs `sloppy` (mismo texto, procedimiento indebido). Deja `reports/trayectorias.md` y `.json`.
+- `casos-trayectoria.jsonl`: un caso por modo (`strict`, `in_order`, `any_order`, sin herramientas) para copiar a un dataset.

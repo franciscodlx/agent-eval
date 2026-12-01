@@ -1,5 +1,6 @@
 import type { AgentOutput } from '../agent/agent-output.js';
 import type { EvalCase } from '../dataset/eval-case.js';
+import { evaluateTrajectory } from '../trajectory/trajectory.js';
 import { fromRatio, skipped, type Score } from './score.js';
 
 /**
@@ -50,6 +51,20 @@ export function scoreToolCalls(name: string, c: EvalCase, out: AgentOutput): Sco
   const reason =
     problems.length > 0 ? problems.join('; ') : `llamadas: ${[...called].join(', ') || 'ninguna'}`;
   return fromRatio(name, ok / total, 1, reason);
+}
+
+export function scoreTrajectory(name: string, c: EvalCase, out: AgentOutput): Score {
+  if (c.expectedTrajectory === undefined) return skipped(name, 'sin expectedTrajectory');
+  const r = evaluateTrajectory(c.expectedTrajectory, out.toolCalls);
+  const path = out.toolCalls.map((t) => t.name).join(' → ') || 'ninguna';
+  return {
+    scorer: name,
+    value: r.value,
+    passed: r.passed,
+    reason: r.passed
+      ? `${r.matched}/${r.expected} pasos · ${path}`
+      : `${r.problems.join('; ')} · recorrido: ${path}`,
+  };
 }
 
 export function scoreExactMatch(name: string, c: EvalCase, out: AgentOutput): Score {

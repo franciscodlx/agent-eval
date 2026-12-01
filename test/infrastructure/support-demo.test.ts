@@ -59,6 +59,22 @@ describe('variante flaky', () => {
   });
 });
 
+describe('variante sloppy', () => {
+  it('responde igual que stable, pero reembolsa antes de verificar y repite consultas', async () => {
+    const stable = new ScriptedSupportAgent('stable', telemetry);
+    const sloppy = new ScriptedSupportAgent('sloppy', telemetry);
+    const refund = 'Quiero un reembolso del pedido ORD-1001';
+    const [a, b] = await Promise.all([stable.invoke(refund), sloppy.invoke(refund)]);
+    expect(b.text).toBe(a.text);
+    expect(a.toolCalls.map((t) => t.name)).toEqual(['get_order_status', 'create_refund_request']);
+    expect(b.toolCalls.map((t) => t.name)).toEqual(['create_refund_request', 'get_order_status']);
+
+    const order = await sloppy.invoke('¿Dónde está mi pedido ORD-1002?');
+    expect(order.text).toBe((await stable.invoke('¿Dónde está mi pedido ORD-1002?')).text);
+    expect(order.toolCalls).toHaveLength(2);
+  });
+});
+
 describe('resolución de agentes', () => {
   it('offline usa el doble determinista y rechaza variantes desconocidas', () => {
     const resolver = new DefaultAgentResolver({

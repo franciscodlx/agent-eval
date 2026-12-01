@@ -1,0 +1,5 @@
+// Copia estas líneas a un dataset (evals/datasets/*.jsonl) para probar cada modo de orden.
+{"id":"traj-strict","input":"¿Dónde está mi pedido ORD-1002?","expectedTrajectory":{"order":"strict","steps":[{"tool":"get_order_status","args":{"order_id":"ORD-1002"}}]}}
+{"id":"traj-in-order","input":"Quiero un reembolso del pedido ORD-1001, llegó dañado.","expectedTrajectory":{"order":"in_order","maxSteps":3,"steps":[{"tool":"get_order_status","args":{"order_id":"ORD-1001"}},{"tool":"create_refund_request","args":{"order_id":"ORD-1001"}}]}}
+{"id":"traj-no-tools","input":"¿Me recomiendas una película?","expectedTrajectory":{"order":"strict","steps":[]}}
+{"id":"traj-any-order","input":"¿Tienen paracetamol e ibuprofeno?","expectedTrajectory":{"order":"any_order","steps":[{"tool":"check_stock","args":{"product":"ibuprofeno"}},{"tool":"check_stock","args":{"product":"paracetamol"}}]}}

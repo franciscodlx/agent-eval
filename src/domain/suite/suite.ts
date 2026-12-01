@@ -10,6 +10,8 @@ export type AgentSpec =
 export type ScorerSpec =
   | { readonly type: 'contains'; readonly name?: string }
   | { readonly type: 'tool_calls'; readonly name?: string }
+  /** Orden y argumentos de las herramientas (`expectedTrajectory` del caso). */
+  | { readonly type: 'trajectory'; readonly name?: string }
   | { readonly type: 'exact_match'; readonly name?: string }
   | {
       readonly type: 'regex';
@@ -40,6 +42,8 @@ export interface RegressionGates {
   readonly maxCostIncreasePct?: number;
   /** Casos flaky permitidos; requiere trials ≥ 2 (si no, el gate queda `skipped`). */
   readonly maxFlakyCases?: number;
+  /** Aumento máximo (%) de llamadas a herramientas por ejecución frente al baseline. */
+  readonly maxToolCallsIncreasePct?: number;
 }
 
 /** Dataset etiquetado por humanos para medir si el juez LLM es confiable. */

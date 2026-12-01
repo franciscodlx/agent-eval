@@ -4,6 +4,20 @@ import { z } from 'zod';
 
 const stringList = z.array(z.string().min(1));
 
+const TrajectorySchema = z
+  .object({
+    steps: z.array(
+      z.object({ tool: z.string().min(1), args: z.record(z.string(), z.unknown()).optional() }).strict(),
+    ),
+    order: z.enum(['strict', 'in_order', 'any_order']).optional(),
+    maxSteps: z.number().int().min(0).optional(),
+    allowRedundant: z.boolean().optional(),
+  })
+  .strict()
+  .refine((t) => t.steps.length > 0 || t.order === 'strict', {
+    error: 'sin pasos solo tiene sentido con order: strict (no debe llamar herramientas)',
+  });
+
 export const EvalCaseSchema = z
   .object({
     id: z.string().regex(/^[\w.-]+$/, 'solo letras, números, "_", "." y "-"'),
@@ -11,6 +25,7 @@ export const EvalCaseSchema = z
     expected: z.string().optional(),
     expectedTools: stringList.optional(),
     forbiddenTools: stringList.optional(),
+    expectedTrajectory: TrajectorySchema.optional(),
     mustInclude: stringList.optional(),
     mustNotInclude: stringList.optional(),
     rubric: z.string().optional(),
@@ -42,6 +57,7 @@ const named = {
 const ScorerSpecSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('contains'), ...named }).strict(),
   z.object({ type: z.literal('tool_calls'), ...named }).strict(),
+  z.object({ type: z.literal('trajectory'), ...named }).strict(),
   z.object({ type: z.literal('exact_match'), ...named }).strict(),
   z
     .object({
@@ -87,6 +103,7 @@ export const SuiteSchema = z
         maxLatencyP95IncreasePct: z.number().min(0).optional(),
         maxCostIncreasePct: z.number().min(0).optional(),
         maxFlakyCases: z.number().int().min(0).optional(),
+        maxToolCallsIncreasePct: z.number().min(0).optional(),
       })
       .strict()
       .default({}),

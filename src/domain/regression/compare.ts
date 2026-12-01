@@ -144,6 +144,19 @@ export function compareRuns(
     ),
   );
 
+  // Eficiencia: más pasos por ejecución = más latencia, costo y superficie de error.
+  const prevSteps = comparable?.avgToolCalls;
+  results.push(
+    ...upperBound(
+      'tool_calls_increase',
+      prevSteps !== undefined && cand.avgToolCalls !== undefined
+        ? pctChange(prevSteps, cand.avgToolCalls)
+        : null,
+      gates.maxToolCallsIncreasePct,
+      '%',
+    ),
+  );
+
   if (gates.maxFlakyCases !== undefined) {
     results.push(
       ...(cand.trials < 2

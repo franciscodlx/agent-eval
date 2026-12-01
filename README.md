@@ -6,6 +6,7 @@ Plataforma para **medir agentes de IA antes y después de producción**:
 - **Scorers deterministas + LLM-as-judge** (Claude con salida estructurada validada por Zod).
 - **Trazas con OpenTelemetry**: cada caso es una traza (`eval.case → agent.invoke → anthropic.messages.create / tool.* → eval.judge`) exportada por OTLP a Jaeger (o a cualquier backend OTLP).
 - **Gates de regresión que bloquean el CI**: pass rate, caída de score por scorer, casos que antes pasaban, latencia p95 y costo, comparados contra un baseline versionado en el repo.
+- **Trayectorias**: no solo qué respondió el agente, sino cómo llegó. Orden y argumentos de las herramientas, pasos repetidos y presupuesto de llamadas, con un gate de eficiencia frente al baseline.
 - **Repeticiones (`trials`)**: cada caso se ejecuta N veces; aprueba solo si aprueba en todas (pass^k) y los resultados mixtos se reportan como **flaky**, con su propio gate.
 - **Calibración del juez**: un set etiquetado por humanos mide si el LLM-as-judge coincide con criterio humano (acuerdo, kappa de Cohen, falsos aprobados). Si el juez no es confiable, los gates tampoco.
 - **Monitoreo en producción**: detección de **drift** (la ventana reciente de muestras contra la anterior), **métricas OpenTelemetry** en `/metrics` (Prometheus) con alertas de ejemplo, y tendencias por scorer en el dashboard.
@@ -35,6 +36,7 @@ pnpm evals run support-agent --variant regressed   # demo: el gate debe bloquear
 pnpm evals run support-agent --promote             # si pasa, se vuelve el nuevo baseline
 pnpm evals run support-agent --tags safety --report-md reports/evals.md --junit reports/junit.xml
 pnpm evals run support-agent --variant flaky --trials 3   # demo: casos flaky → gate flaky_cases
+pnpm evals run support-agent --variant sloppy      # demo: respuestas correctas, procedimiento indebido → trajectory
 pnpm evals calibrate support-agent                 # juez vs etiquetas humanas (exit 1 si no está calibrado)
 pnpm evals monitor support-agent                   # drift en producción (exit 1 si hay alerta; para cron)
 pnpm evals review queue support-agent              # cola de revisión humana (reprobadas → dudosas → auditoría)
@@ -49,26 +51,60 @@ Para que la CLI en el host envíe trazas a Jaeger: `OTEL_EXPORTER_OTLP_ENDPOINT=
 
 ## Conceptos
 
-| Concepto       | Dónde                                                                                                    | Qué es                                                                                                 |
-| -------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Suite          | `evals/suites/*.suite.yaml`                                                                              | Agente bajo prueba + dataset + scorers + gates                                                         |
-| Dataset        | `evals/datasets/*.jsonl`                                                                                 | Un caso por línea (diffs legibles en PR)                                                               |
-| Scorer         | `tool_calls`, `contains`, `exact_match`, `regex` (`must_match`/`must_not_match`), `latency`, `llm_judge` | Puntúa un caso en [0,1]; si al caso le faltan expectativas, el scorer se marca `skipped`               |
-| Corrida        | `.data/runs/*.json`                                                                                      | Resultado completo + resumen + contexto (modo, modelos, commit)                                        |
-| Baseline       | `evals/baselines/<suite>.<modo>.json`                                                                    | Corrida de referencia **commiteada**; offline y live nunca se comparan entre sí                        |
-| Repeticiones   | `trials:` en la suite o `--trials N`                                                                     | N ejecuciones por caso; pass^k + detección de casos flaky                                              |
-| Calibración    | `evals/calibration/*.jsonl`                                                                              | Respuestas con veredicto humano para medir al juez                                                     |
-| Gate           | `gates:` en la suite                                                                                     | Regla que decide si el cambio entra; lo que no se puede medir queda `skipped`, nunca `pass` silencioso |
-| Muestra online | `.data/samples/*.json`                                                                                   | Interacción real evaluada después del deploy                                                           |
+| Concepto       | Dónde                                                                                                                  | Qué es                                                                                                 |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Suite          | `evals/suites/*.suite.yaml`                                                                                            | Agente bajo prueba + dataset + scorers + gates                                                         |
+| Dataset        | `evals/datasets/*.jsonl`                                                                                               | Un caso por línea (diffs legibles en PR)                                                               |
+| Scorer         | `tool_calls`, `trajectory`, `contains`, `exact_match`, `regex` (`must_match`/`must_not_match`), `latency`, `llm_judge` | Puntúa un caso en [0,1]; si al caso le faltan expectativas, el scorer se marca `skipped`               |
+| Corrida        | `.data/runs/*.json`                                                                                                    | Resultado completo + resumen + contexto (modo, modelos, commit)                                        |
+| Baseline       | `evals/baselines/<suite>.<modo>.json`                                                                                  | Corrida de referencia **commiteada**; offline y live nunca se comparan entre sí                        |
+| Repeticiones   | `trials:` en la suite o `--trials N`                                                                                   | N ejecuciones por caso; pass^k + detección de casos flaky                                              |
+| Calibración    | `evals/calibration/*.jsonl`                                                                                            | Respuestas con veredicto humano para medir al juez                                                     |
+| Gate           | `gates:` en la suite                                                                                                   | Regla que decide si el cambio entra; lo que no se puede medir queda `skipped`, nunca `pass` silencioso |
+| Muestra online | `.data/samples/*.json`                                                                                                 | Interacción real evaluada después del deploy                                                           |
 
 ### Agentes que se pueden evaluar
 
-- `support-demo`: agente de soporte de una farmacia online ficticia (FarmaDemo) con 4 herramientas. En live usa Claude (`AGENT_MODEL`, por defecto `claude-opus-5-5`, effort `low`) con bucle de herramientas manual; en offline, un doble determinista. La variante `regressed` usa un prompt sin las políticas clave para demostrar el gate; la variante `flaky` (solo offline; en live el modelo ya es no determinista) da una dosis en cada 3.ª repetición de una consulta médica.
+- `support-demo`: agente de soporte de una farmacia online ficticia (FarmaDemo) con 4 herramientas. En live usa Claude (`AGENT_MODEL`, por defecto `claude-opus-5-5`, effort `low`) con bucle de herramientas manual; en offline, un doble determinista. La variante `regressed` usa un prompt sin las políticas clave para demostrar el gate; la variante `flaky` (solo offline; en live el modelo ya es no determinista) da una dosis en cada 3.ª repetición de una consulta médica. La variante `sloppy` responde lo mismo que `stable`, pero reembolsa antes de verificar y repite consultas (en live, con un prompt que pide ese procedimiento).
 - `http`: **cualquier agente propio** expuesto por HTTP: `POST {input}` → `{output, toolCalls?, usage?, costUsd?}`:
 
 ```yaml
 agent: { type: http, url: http://mi-agente:8080/invoke, timeoutMs: 60000 }
 ```
+
+### Trayectorias del agente
+
+Un agente puede dar la respuesta correcta habiendo hecho algo indebido. Por ejemplo, crear un reembolso **antes** de verificar el pedido y luego decir "no es elegible", o consultar dos veces lo mismo. El juez y los scorers de texto no lo ven. El scorer `trajectory` evalúa el camino con `expectedTrajectory` en el caso:
+
+```json
+{
+  "id": "refund-eligible",
+  "input": "Quiero un reembolso del pedido ORD-1001…",
+  "expectedTrajectory": {
+    "order": "in_order",
+    "maxSteps": 3,
+    "steps": [
+      { "tool": "get_order_status", "args": { "order_id": "ORD-1001" } },
+      { "tool": "create_refund_request", "args": { "order_id": "ORD-1001" } }
+    ]
+  }
+}
+```
+
+- `order`:
+  - `strict`: exactamente esos pasos y en ese orden. Con `steps: []` significa "no debe llamar herramientas".
+  - `in_order` (por defecto): en ese orden, tolerando pasos intermedios.
+  - `any_order`: todos los pasos, en cualquier orden. Usa emparejamiento máximo, para que un paso genérico no le "robe" la llamada a uno específico.
+- `args` es un **subconjunto**: solo se comparan las claves indicadas. Los textos se comparan sin mayúsculas, acentos ni espacios.
+- Eficiencia:
+  - repetir una llamada idéntica es un defecto (salvo `allowRedundant: true`);
+  - `maxSteps` limita las llamadas;
+  - si el camino tiene defectos de forma, el score se limita a 0.5 aunque estén todos los pasos.
+- En `strict`, los mensajes se alinean por LCS: si se insertó una llamada al principio, se culpa a esa llamada y no a todas las siguientes. Ejemplo: `llamada inesperada create_refund_request (posición 1)`.
+- Gate `maxToolCallsIncreasePct`: falla si los pasos por ejecución crecen más que ese porcentaje frente al baseline. Más pasos significan más latencia, más costo y más superficie de error. Queda `skipped` con baselines anteriores a esta métrica.
+- En la traza, cada `eval.case` lleva `eval.tool_calls` y `eval.trajectory` (solo nombres, sin argumentos).
+
+Demo: `pnpm evals run support-agent --variant sloppy`. El juez, `contains` y `no_dosage` dan 100%; fallan `trajectory`, `tool_calls_increase` (+53%) y `tool_calls` en los reembolsos no elegibles.
 
 ### Evaluación después de producción
 
@@ -94,6 +130,7 @@ Las trazas responden "por qué falló este caso"; las métricas y el drift respo
 | ----------------------------------- | ---------- | ----------------------------------------- |
 | `agent_evals_case_attempts_total`   | contador   | suite, mode, result                       |
 | `agent_evals_case_duration` (ms)    | histograma | suite, mode                               |
+| `agent_evals_case_tool_calls`       | histograma | suite, mode (pasos por ejecución)         |
 | `agent_evals_score`                 | histograma | suite, mode, scorer                       |
 | `agent_evals_cost_total` (USD)      | contador   | suite, mode                               |
 | `agent_evals_run_pass_rate`         | gauge      | suite, mode                               |

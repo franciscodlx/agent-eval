@@ -32,9 +32,9 @@ export function renderMarkdown(
 
   if (s) {
     lines.push(
-      '| Pass rate | Casos | Repeticiones | Flaky | p50 | p95 | Costo | Tokens |',
-      '|---|---|---|---|---|---|---|---|',
-      `| **${pct(s.passRate)}** | ${s.passed}/${s.total} | ${s.trials} | ${s.flaky} | ${s.latencyP50Ms} ms | ${s.latencyP95Ms} ms | $${s.totalCostUsd.toFixed(4)} | ${s.totalTokens} |`,
+      '| Pass rate | Casos | Repeticiones | Flaky | p50 | p95 | Costo | Tokens | Pasos/ejecución |',
+      '|---|---|---|---|---|---|---|---|---|',
+      `| **${pct(s.passRate)}** | ${s.passed}/${s.total} | ${s.trials} | ${s.flaky} | ${s.latencyP50Ms} ms | ${s.latencyP95Ms} ms | $${s.totalCostUsd.toFixed(4)} | ${s.totalTokens} | ${s.avgToolCalls?.toFixed(2) ?? '—'} |`,
       '',
       '### Gates',
       '| | Gate | Resultado |',

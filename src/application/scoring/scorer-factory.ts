@@ -4,6 +4,7 @@ import {
   scoreLatency,
   scoreRegex,
   scoreToolCalls,
+  scoreTrajectory,
 } from '../../domain/scoring/deterministic.js';
 import { DEFAULT_JUDGE_THRESHOLD, scorerName, type ScorerSpec } from '../../domain/suite/suite.js';
 import type { Judge } from '../ports/judge.js';
@@ -34,6 +35,10 @@ export class ScorerFactory {
       case 'tool_calls':
         return sync(name, false, ({ evalCase, output }) =>
           Promise.resolve(scoreToolCalls(name, evalCase, output)),
+        );
+      case 'trajectory':
+        return sync(name, false, ({ evalCase, output }) =>
+          Promise.resolve(scoreTrajectory(name, evalCase, output)),
         );
       case 'exact_match':
         return sync(name, false, ({ evalCase, output }) =>

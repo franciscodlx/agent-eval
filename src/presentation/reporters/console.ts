@@ -29,7 +29,11 @@ export function formatSummary(
   if (s) {
     out.push(
       bold(`Suite ${run.suite} · ${run.id} · modo ${run.context.mode}`),
-      `  pass rate ${bold(`${(s.passRate * 100).toFixed(1)}%`)} (${s.passed}/${s.total}) · p95 ${s.latencyP95Ms} ms · costo $${s.totalCostUsd.toFixed(4)}`,
+      `  pass rate ${bold(`${(s.passRate * 100).toFixed(1)}%`)} (${s.passed}/${s.total}) · p95 ${s.latencyP95Ms} ms · costo $${s.totalCostUsd.toFixed(4)}` +
+        (s.avgToolCalls === undefined
+          ? ''
+          : ` · ${s.avgToolCalls.toFixed(2)} pasos/ejecución` +
+            ((s.redundantToolCalls ?? 0) > 0 ? yellow(` (${s.redundantToolCalls ?? 0} repetidos)`) : '')),
       ...(s.trials > 1
         ? [
             `  ${s.trials} repeticiones por caso · pass@1 ${(s.attemptPassRate * 100).toFixed(1)}% · ` +

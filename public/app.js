@@ -274,6 +274,7 @@ function renderSuites() {
           action('Ejecutar ×3 (estabilidad)', start({ trials: 3 })),
           demo ? action('Variante "regressed"', start({ variant: 'regressed' })) : null,
           demo ? action('Variante "flaky" ×3', start({ variant: 'flaky', trials: 3 })) : null,
+          demo ? action('Variante "sloppy"', start({ variant: 'sloppy' })) : null,
           suite.calibration ? action('Calibrar juez', calibrate) : null,
           action('Tendencias', () => openTrends(suite.name)),
         ),
@@ -369,6 +370,8 @@ async function openRun(id) {
         ['p95', `${s.latencyP95Ms} ms`],
         ['Costo agente', usd(s.totalCostUsd)],
         ['Tokens', s.totalTokens.toLocaleString('es-MX')],
+        ['Pasos/ejecución', typeof s.avgToolCalls === 'number' ? s.avgToolCalls.toFixed(2) : '—'],
+        ['Pasos repetidos', String(s.redundantToolCalls ?? '—')],
       ].map(([k, v]) => h('div', { class: 'stat' }, h('span', { class: 'muted' }, k), h('b', {}, v))),
     ),
     h('h3', {}, 'Gates'),
@@ -421,11 +424,7 @@ async function openRun(id) {
             ),
             h('p', {}, h('b', {}, 'Input: '), r.input),
             h('p', {}, r.output?.text ?? ''),
-            h(
-              'p',
-              { class: 'mono muted' },
-              `tools: ${(r.output?.toolCalls ?? []).map((t) => t.name).join(', ') || 'ninguna'}`,
-            ),
+            trajectoryList(r.output?.toolCalls ?? []),
           ),
           `${r.latencyMs} ms`,
           traceLink(r.traceId),
@@ -434,6 +433,18 @@ async function openRun(id) {
     ),
   );
   document.getElementById('run-dialog').showModal();
+}
+
+/** Trayectoria del agente: cada llamada con sus argumentos, en orden. */
+function trajectoryList(calls) {
+  if (calls.length === 0) return h('p', { class: 'muted' }, 'Sin llamadas a herramientas.');
+  return h(
+    'ol',
+    { class: 'trajectory', 'aria-label': 'Trayectoria de herramientas' },
+    ...calls.map((c) =>
+      h('li', {}, h('code', {}, c.name), ' ', h('span', { class: 'mono muted' }, JSON.stringify(c.input))),
+    ),
+  );
 }
 
 /** Con repeticiones muestra cuántas aprobaron; flaky = resultados mixtos. */
