@@ -7,6 +7,7 @@ import type { PromoteBaseline } from '../application/use-cases/promote-baseline.
 import type { QueryRuns } from '../application/use-cases/query-runs.js';
 import type { ReviewProduction } from '../application/use-cases/review-production.js';
 import type { AccessControl, AuditTrail } from '../application/use-cases/access-control.js';
+import type { StorageAdmin } from '../application/use-cases/storage-admin.js';
 import type { RunRobustness } from '../application/use-cases/run-robustness.js';
 import type { RunExperiment } from '../application/use-cases/run-experiment.js';
 import type { RunSuite } from '../application/use-cases/run-suite.js';
@@ -26,6 +27,7 @@ export interface AppServices {
   readonly robustness: RunRobustness;
   readonly access: AccessControl;
   readonly audit: AuditTrail;
+  readonly storage: StorageAdmin;
   /** URL de la UI de trazas (Jaeger) para un traceId, si está configurada. */
   readonly traceUrl?: (traceId: string) => string;
 }

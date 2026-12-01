@@ -12,6 +12,7 @@ import { ReviewProduction } from '../../src/application/use-cases/review-product
 import { RunExperiment } from '../../src/application/use-cases/run-experiment.js';
 import { RunRobustness } from '../../src/application/use-cases/run-robustness.js';
 import { AccessControl, AuditTrail } from '../../src/application/use-cases/access-control.js';
+import { StorageAdmin, type DataStores } from '../../src/application/use-cases/storage-admin.js';
 import { RunSuite } from '../../src/application/use-cases/run-suite.js';
 import type { AgentOutput } from '../../src/domain/agent/agent-output.js';
 import type { CalibrationExample } from '../../src/domain/calibration/calibration.js';
@@ -161,6 +162,8 @@ export function buildTestApp(
     cases?: EvalCase[];
     calibration?: CalibrationExample[];
     pairwiseJudge?: PairwiseJudge;
+    /** Origen para probar `storage import`. */
+    importSource?: DataStores;
   } = {},
 ) {
   const agent =
@@ -205,6 +208,7 @@ export function buildTestApp(
   });
   const experiments = new InMemoryExperimentRepository();
   const auditLog = new InMemoryAuditLog(clock, nodeCrypto);
+  const keys = new InMemoryApiKeyStore();
   const services: AppServices = {
     mode: 'offline',
     runSuite,
@@ -214,8 +218,15 @@ export function buildTestApp(
     samples: new ProductionSamples(suites, samples, scorers, telemetry, clock, ids, metrics),
     monitor: new MonitorProduction(suites, samples, metrics),
     review: new ReviewProduction(suites, samples, clock, metrics),
-    access: new AccessControl(new InMemoryApiKeyStore(), nodeCrypto, clock),
+    access: new AccessControl(keys, nodeCrypto, clock),
     audit: new AuditTrail(auditLog, nodeCrypto),
+    storage: new StorageAdmin(
+      'file',
+      { runs, samples, experiments, keys, audit: auditLog },
+      opts.importSource ?? null,
+      () => Promise.resolve(null),
+      nodeCrypto,
+    ),
     robustness: new RunRobustness(suites, runs, runSuite, new RuleBasedPerturber(), metrics),
     experiments: new RunExperiment({
       suites,

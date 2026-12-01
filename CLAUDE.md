@@ -13,6 +13,8 @@ Plataforma de evals y observabilidad de agentes (Node 22 + TypeScript estricto, 
 - `pnpm evals review queue|stats|export <suite>` · `review label <sampleId> pass|fail --reviewer <r>` — revisión humana (stats: exit 1 = fugas sobre el máximo).
 - `pnpm evals experiment <suite> --a <v> --b <v> [--pairwise]` · `experiment --runs <idA> <idB>` — A/B pareado (exit 1 = B significativamente peor).
 - `pnpm evals keys create --name <n> --roles <rol,rol>` · `keys list` · `keys revoke <id>` · `audit list` · `audit verify` — claves de API y auditoría. En el contenedor: `docker compose exec evals node dist/src/main/cli.js …`.
+- `pnpm evals storage status|import` — backend, conteos, integridad; migra `.data/` a PostgreSQL.
+- Tests de contrato con PostgreSQL: `docker compose up -d postgres && TEST_DATABASE_URL=postgres://evals:evals-dev@localhost:7532/evals pnpm test`.
 - `pnpm evals robustness <suite> [--kinds a,b] [--tags] [--variant]` — pruebas metamórficas (exit 1 = frágil).
 - `examples/` — archivos de prueba por iteración (`.http`, payloads JSON, `demo.sh`).
 - `pnpm dev` — servidor con recarga.
@@ -21,6 +23,7 @@ Plataforma de evals y observabilidad de agentes (Node 22 + TypeScript estricto, 
 
 - Clean Architecture: `domain` puro → `application` (casos de uso + puertos) → `infrastructure` / `presentation` → `main`. ESLint falla si se cruza una frontera.
 - Trayectorias: los casos con herramientas deben declarar `expectedTrajectory` (orden + argumentos clave). Usa `strict` con `steps: []` para "no debe llamar herramientas". En las trazas solo van los nombres de herramientas, nunca los argumentos.
+- Almacenamiento: un repositorio nuevo implementa el puerto en memoria, archivos y PostgreSQL, y se agrega a `storage-contract.test.ts` (los tres deben pasar el mismo contrato). Cambios de esquema: una migración nueva en `postgres/database.ts`, nunca editar una existente. SQL siempre parametrizado. Puerto de Postgres 7532 (7432/7632 están ocupados).
 - Seguridad: toda ruta nueva bajo `/api` necesita su permiso (`can('<permiso>')` en `app.ts`) y, si cambia estado, una entrada de auditoría (`audit(...)`). Nunca guardes claves en claro ni las registres en logs. La identidad (revisor, actor) sale de la clave, nunca del cuerpo. `createHttpApp` usa `auth: off` por defecto (tests); el servidor real lo toma de `AUTH_MODE` (por defecto `api_key`).
 - Robustez: una perturbación nunca debe cambiar el significado (no toques entidades: `ORD-XXXX`, números) y debe ser determinista (semilla por caso/tipo). Para regex sobre texto en español usa límites Unicode (`(?<!\p{L})…(?!\p{L})`), no `\b`: `\b` es ASCII y falla con acentos. No "arregles" el doble offline para que pase robustez: su fragilidad es la demo.
 - Conversaciones: los agentes son sin estado; el historial lo pasa el runner (`invoke(input, signal, history)`). No guardes estado entre llamadas en un `AgentUnderTest`: rompería la reproducibilidad y mezclaría casos. Las expectativas del caso aplican a la respuesta final; las de cada turno van en `followUps`.
@@ -33,6 +36,6 @@ Plataforma de evals y observabilidad de agentes (Node 22 + TypeScript estricto, 
 - Los tests no deben escribir en `evals/` del repo (usa un directorio temporal): el dataset y los baselines son fuente de verdad.
 - Modelos por defecto: `claude-opus-5-5` para el agente y el juez (configurables por env). Las llamadas usan `fallbacks: 'default'` (beta `server-side-fallback-2026-07-01`).
 - Prosa y comentarios en español; identificadores en inglés.
-- Puertos ocupados en esta máquina: 4000 (otro proceso) y 7400/7401/7432 (mcp-gateway). Este proyecto usa 7500 (app), 16686/4318 (Jaeger) y 9090 (Prometheus).
+- Puertos ocupados en esta máquina: 4000 (otro proceso) y 7400/7401/7432 (mcp-gateway). Este proyecto usa 7500 (app), 16686/4318 (Jaeger), 9090 (Prometheus) y 7532 (PostgreSQL).
 - Revisión humana: la tasa de fugas solo se estima con la auditoría aleatoria (`reason: audit`); no mezcles muestras de la cola priorizada en esa estimación. La exportación a calibración escribe en `evals/calibration/` (se commitea).
 - Métricas: un evento nuevo se añade al puerto `EvalMetrics` (application) y se implementa en `infrastructure/telemetry/metrics.ts`. Los nombres siguen `agent_evals.*`; no uses etiquetas de alta cardinalidad (ids de caso, de corrida o de traza): eso va en las trazas.

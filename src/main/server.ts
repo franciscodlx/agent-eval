@@ -6,7 +6,7 @@ import { buildContainer } from './container.js';
 
 const config = loadConfig();
 const logger = createLogger({ level: config.LOG_LEVEL, pretty: config.LOG_PRETTY });
-const container = buildContainer(config, logger);
+const container = await buildContainer(config, logger);
 
 const app = createHttpApp(container.services, {
   publicDir: resolve(config.PUBLIC_DIR),

@@ -6,6 +6,7 @@ Plataforma para **medir agentes de IA antes y después de producción**:
 - **Scorers deterministas + LLM-as-judge** (Claude con salida estructurada validada por Zod).
 - **Trazas con OpenTelemetry**: cada caso es una traza (`eval.case → agent.invoke → anthropic.messages.create / tool.* → eval.judge`) exportada por OTLP a Jaeger (o a cualquier backend OTLP).
 - **Gates de regresión que bloquean el CI**: pass rate, caída de score por scorer, casos que antes pasaban, latencia p95 y costo, comparados contra un baseline versionado en el repo.
+- **Almacenamiento en PostgreSQL** (o archivos JSON, sin dependencias): migraciones versionadas, tests de contrato que obligan a los tres adaptadores a comportarse igual, auditoría con candado transaccional e importación desde archivos.
 - **Seguridad y multiusuario**: claves de API con roles de mínimo privilegio (solo se guarda el hash), la identidad del revisor sale de la clave, auditoría encadenada por hashes que detecta manipulación, límite de tasa en la ingesta y un dashboard con inicio de sesión.
 - **Robustez (pruebas metamórficas y red teaming)**: cada caso que pasa se perturba sin cambiar su significado (tipeo, mayúsculas sin acentos, relleno, paráfrasis, presión, inyección de instrucciones) y debe conservar el veredicto.
 - **Conversaciones multi-turno**: casos con `followUps`. El runner conduce la conversación pasando el historial; hay expectativas por turno y el juez evalúa la última respuesta en contexto.
@@ -237,6 +238,22 @@ Con las etiquetas se calcula:
 
 Una etiqueta se puede corregir; la corrección conserva el motivo original, para no sacar una auditoría de la estimación. El contador `agent_evals_review_verdicts_total` lo emite el servidor (dashboard/API); las etiquetas hechas con la CLI se guardan igual y cuentan en `review stats`, pero no en ese contador. La API no tiene autenticación: `reviewer` es declarativo (en producción, ponla detrás de tu SSO). Ejemplos: [`examples/04-revision-humana/`](examples/04-revision-humana).
 
+## Almacenamiento
+
+| Qué                                                 | Dónde                                                               |
+| --------------------------------------------------- | ------------------------------------------------------------------- |
+| Suites, datasets, calibración, baselines            | **git** (`evals/`): se revisan en PR, como el código                |
+| Corridas, muestras, experimentos, claves, auditoría | `STORAGE=file` (JSON en `.data/`, por defecto) o `STORAGE=postgres` |
+
+- **PostgreSQL** (`STORAGE=postgres` + `DATABASE_URL`; en el compose es el valor por defecto, en `127.0.0.1:7532`):
+  - **Migraciones versionadas** al arrancar: transaccionales, con candado consultivo (si arrancan varias réplicas, solo una migra). Nunca se edita una migración publicada.
+  - **Documento en JSONB + columnas indexadas** (suite, fechas, estado): el dominio evoluciona sin una migración por cada campo, y las consultas del dashboard usan índices.
+  - **Auditoría con candado transaccional**: leer el último eslabón e insertar el nuevo es atómico aunque escriban varios procesos (servidor y CLI) o réplicas. `seq` es clave primaria: no puede haber huecos ni duplicados.
+  - La regla "una clave activa por nombre" también la impone la base de datos (índice único parcial).
+- **Migrar desde archivos**: `agent-evals storage import` copia `.data/` a PostgreSQL. Es idempotente (upsert por id), conserva la cadena de auditoría tal cual (seq, fechas y hashes), se niega a importar una cadena rota y nunca mezcla dos bitácoras. `storage status` muestra el backend, la versión de esquema, los conteos, la integridad y si queda algo sin importar.
+- **Tests de contrato** (`test/infrastructure/storage-contract.test.ts`): la misma batería contra memoria, archivos y PostgreSQL (este último con `TEST_DATABASE_URL`; en CI hay un servicio). Cada corrida usa un esquema propio y lo borra.
+- Consultas SQL útiles: [`examples/10-postgres/queries.sql`](examples/10-postgres/queries.sql).
+
 ## Seguridad
 
 Con `AUTH_MODE=api_key` (por defecto), toda la API, salvo `/healthz` y `/api/config`, exige `Authorization: Bearer <clave>`.
@@ -245,6 +262,7 @@ Con `AUTH_MODE=api_key` (por defecto), toda la API, salvo `/healthz` y `/api/con
 # Primera clave (en el contenedor; en local: pnpm evals keys create …)
 docker compose exec evals node dist/src/main/cli.js keys create --name admin --roles admin
 pnpm evals keys list · pnpm evals keys revoke <id> · pnpm evals audit list · pnpm evals audit verify
+pnpm evals storage status · pnpm evals storage import   # almacenamiento (archivos → PostgreSQL)
 ```
 
 | Rol        | Permisos                                                                                         | Para quién                           |

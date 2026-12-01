@@ -4,6 +4,7 @@
 #   Dashboard: http://localhost:7500 · Jaeger: http://localhost:16686 · Prometheus: http://localhost:9090
 #
 # Sin ANTHROPIC_API_KEY corre en modo offline (agente y juez deterministas). Con ella → modo live.
+# Datos operativos en PostgreSQL (STORAGE=postgres). Si venías de archivos: `… cli.js storage import`.
 # La API exige clave (AUTH_MODE=api_key). Primera clave de administración:
 #   docker compose exec evals node dist/src/main/cli.js keys create --name admin --roles admin
 
@@ -21,10 +22,30 @@ services:
       timeout: 3s
       retries: 20
 
+  # Almacenamiento operativo (corridas, muestras, experimentos, claves, auditoría). Las suites,
+  # datasets y baselines siguen en git. Puerto 7532 en el host (7432/7632 los usan otros proyectos).
+  postgres:
+    image: postgres:17.2-alpine
+    environment:
+      POSTGRES_DB: evals
+      POSTGRES_USER: evals
+      # Solo para desarrollo local; en producción, un secreto del orquestador.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-evals-dev}
+    ports:
+      - '127.0.0.1:7532:5432'
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U evals -d evals']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
   evals:
     build: .
     depends_on:
       jaeger: { condition: service_started }
+      postgres: { condition: service_healthy }
     env_file:
       - path: .env
         required: false
@@ -41,6 +62,9 @@ services:
       # Prometheus scrapea por la red interna del compose; el puerto solo se publica en 127.0.0.1.
       # En producción: METRICS_PUBLIC=false y una clave con rol viewer en la config de scrape.
       METRICS_PUBLIC: 'true'
+      # PostgreSQL por defecto en el compose (migraciones al arrancar). STORAGE=file vuelve a los JSON.
+      STORAGE: ${STORAGE:-postgres}
+      DATABASE_URL: postgres://evals:${POSTGRES_PASSWORD:-evals-dev}@postgres:5432/evals
     ports:
       - '127.0.0.1:7500:7500'
     volumes:
@@ -61,3 +85,4 @@ services:
 
 volumes:
   evals-data:
+  pg-data:

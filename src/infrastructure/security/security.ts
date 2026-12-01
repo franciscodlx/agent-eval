@@ -66,6 +66,16 @@ export class FileAuditLog implements AuditLog {
     return next;
   }
 
+  import(entries: readonly AuditEntry[]): Promise<void> {
+    const next = this.queue.then(async () => {
+      if ((await this.all()).length > 0) throw new Error('La bitácora de destino no está vacía');
+      await mkdir(dirname(this.path), { recursive: true });
+      await appendFile(this.path, entries.map((e) => `${JSON.stringify(e)}\n`).join(''), 'utf8');
+    });
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
   async all(): Promise<AuditEntry[]> {
     let raw: string;
     try {
@@ -110,5 +120,10 @@ export class InMemoryAuditLog implements AuditLog {
   }
   all(): Promise<AuditEntry[]> {
     return Promise.resolve([...this.entries]);
+  }
+  import(entries: readonly AuditEntry[]): Promise<void> {
+    if (this.entries.length > 0) return Promise.reject(new Error('La bitácora de destino no está vacía'));
+    this.entries.push(...entries);
+    return Promise.resolve();
   }
 }

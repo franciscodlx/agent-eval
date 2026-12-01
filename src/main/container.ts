@@ -14,6 +14,7 @@ import { RunExperiment } from '../application/use-cases/run-experiment.js';
 import { RunRobustness } from '../application/use-cases/run-robustness.js';
 import { AccessControl, AuditTrail } from '../application/use-cases/access-control.js';
 import { RunSuite } from '../application/use-cases/run-suite.js';
+import { StorageAdmin, type DataStores } from '../application/use-cases/storage-admin.js';
 import { DefaultAgentResolver } from '../infrastructure/agents/agent-resolver.js';
 import { ClaudeJudge } from '../infrastructure/judges/claude-judge.js';
 import { HeuristicJudge } from '../infrastructure/judges/heuristic-judge.js';
@@ -26,6 +27,14 @@ import { FileExperimentRepository } from '../infrastructure/persistence/file/fil
 import { FileRunRepository } from '../infrastructure/persistence/file/file-run-repository.js';
 import { FileSampleRepository } from '../infrastructure/persistence/file/file-sample-repository.js';
 import { FileSuiteRepository } from '../infrastructure/persistence/file/file-suite-repository.js';
+import { openDatabase, type Database } from '../infrastructure/persistence/postgres/database.js';
+import {
+  PostgresApiKeyStore,
+  PostgresAuditLog,
+  PostgresExperimentRepository,
+  PostgresRunRepository,
+  PostgresSampleRepository,
+} from '../infrastructure/persistence/postgres/repositories.js';
 import { detectSource, systemClock, timestampIds } from '../infrastructure/system/system.js';
 import { OtelTelemetry } from '../infrastructure/telemetry/otel-telemetry.js';
 import { setupMetrics, type Metrics } from '../infrastructure/telemetry/metrics.js';
@@ -42,8 +51,36 @@ export interface Container {
   shutdown(): Promise<void>;
 }
 
-/** Composition root: el único lugar que conoce todas las implementaciones concretas. */
-export function buildContainer(config: Config, logger: Logger): Container {
+/** Almacenamiento operativo en archivos JSON bajo DATA_DIR (modo por defecto, sin dependencias). */
+function fileStores(dataDir: string): DataStores {
+  return {
+    runs: new FileRunRepository(resolve(join(dataDir, 'runs'))),
+    samples: new FileSampleRepository(resolve(join(dataDir, 'samples'))),
+    experiments: new FileExperimentRepository(resolve(join(dataDir, 'experiments'))),
+    keys: new FileApiKeyStore(resolve(join(dataDir, 'api-keys.json'))),
+    audit: new FileAuditLog(resolve(join(dataDir, 'audit', 'audit.jsonl')), systemClock, nodeCrypto),
+  };
+}
+
+function postgresStores(db: Database): DataStores {
+  return {
+    runs: new PostgresRunRepository(db.pool),
+    samples: new PostgresSampleRepository(db.pool),
+    experiments: new PostgresExperimentRepository(db.pool),
+    keys: new PostgresApiKeyStore(db.pool),
+    audit: new PostgresAuditLog(db.pool, systemClock, nodeCrypto),
+  };
+}
+
+/**
+ * Composition root: el único lugar que conoce todas las implementaciones concretas. Es asíncrono
+ * porque con PostgreSQL abre el pool y aplica las migraciones antes de aceptar peticiones.
+ */
+export async function buildContainer(config: Config, logger: Logger): Promise<Container> {
+  const db =
+    config.STORAGE === 'postgres' && config.DATABASE_URL ? await openDatabase(config.DATABASE_URL) : null;
+  const stores = db ? postgresStores(db) : fileStores(config.DATA_DIR);
+
   const tracing = setupTracing({
     serviceName: config.OTEL_SERVICE_NAME,
     serviceVersion: VERSION,
@@ -68,8 +105,7 @@ export function buildContainer(config: Config, logger: Logger): Container {
     : new RuleBasedPerturber();
 
   const suites = new FileSuiteRepository(resolve(config.SUITES_DIR));
-  const runs = new FileRunRepository(resolve(join(config.DATA_DIR, 'runs')));
-  const samples = new FileSampleRepository(resolve(join(config.DATA_DIR, 'samples')));
+  const { runs, samples, experiments } = stores;
   const baselines = new FileBaselineStore(resolve(config.BASELINES_DIR));
   const scorers = new ScorerFactory(judge, telemetry);
   const agents = new DefaultAgentResolver({
@@ -81,7 +117,6 @@ export function buildContainer(config: Config, logger: Logger): Container {
   });
 
   const compare = new CompareWithBaseline(runs, baselines, suites);
-  const experiments = new FileExperimentRepository(resolve(join(config.DATA_DIR, 'experiments')));
   const runSuite = new RunSuite({
     suites,
     runs,
@@ -115,13 +150,14 @@ export function buildContainer(config: Config, logger: Logger): Container {
     ),
     monitor: new MonitorProduction(suites, samples, metrics.recorder),
     review: new ReviewProduction(suites, samples, systemClock, metrics.recorder),
-    access: new AccessControl(
-      new FileApiKeyStore(resolve(join(config.DATA_DIR, 'api-keys.json'))),
-      nodeCrypto,
-      systemClock,
-    ),
-    audit: new AuditTrail(
-      new FileAuditLog(resolve(join(config.DATA_DIR, 'audit', 'audit.jsonl')), systemClock, nodeCrypto),
+    access: new AccessControl(stores.keys, nodeCrypto, systemClock),
+    audit: new AuditTrail(stores.audit, nodeCrypto),
+    storage: new StorageAdmin(
+      db ? 'postgres' : 'file',
+      stores,
+      // Con PostgreSQL, los archivos de DATA_DIR son el origen de `storage import`.
+      db ? fileStores(config.DATA_DIR) : null,
+      () => (db ? db.schemaVersion() : Promise.resolve(null)),
       nodeCrypto,
     ),
     robustness: new RunRobustness(suites, runs, runSuite, perturber, metrics.recorder),
@@ -147,6 +183,7 @@ export function buildContainer(config: Config, logger: Logger): Container {
     agentModel: config.mode === 'live' ? config.AGENT_MODEL : 'scripted',
     judge: judge.model,
     otlp: config.OTEL_EXPORTER_OTLP_ENDPOINT ?? 'desactivado',
+    storage: db ? 'postgres' : 'file',
   });
 
   return {
@@ -154,7 +191,7 @@ export function buildContainer(config: Config, logger: Logger): Container {
     tracing,
     metrics,
     shutdown: async () => {
-      await Promise.all([tracing.shutdown(), metrics.shutdown()]);
+      await Promise.all([tracing.shutdown(), metrics.shutdown(), db?.close()]);
     },
   };
 }

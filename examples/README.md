@@ -21,6 +21,7 @@ Para `pnpm demo:traffic` basta una clave con rol `ingest`. En los `.http`, reemp
 | 7 · Conversaciones             | [`07-conversaciones/`](07-conversaciones) · `pnpm evals run support-agent --variant forgetful`                    | Casos multi-turno, memoria entre turnos, agente HTTP propio con historial              |
 | 8 · Robustez                   | [`08-robustez/`](08-robustez) · `pnpm evals robustness support-agent`                                             | Pruebas metamórficas: tipeo, mayúsculas, relleno, paráfrasis, presión, inyección       |
 | 9 · Seguridad                  | [`09-seguridad/`](09-seguridad) · `agent-evals keys create`                                                       | Claves con roles, 401/403/429, identidad del revisor, auditoría encadenada, revocación |
+| 10 · PostgreSQL                | [`10-postgres/`](10-postgres) · `agent-evals storage status\|import`                                              | Migración desde archivos, auditoría concurrente íntegra, consultas SQL                 |
 
 ## 03-monitoreo
 
@@ -65,3 +66,8 @@ curl -X POST localhost:7500/api/production/samples -H 'content-type: application
 
 - `demo.sh`: crea una clave por rol y prueba 401/403, el límite de tasa (429), la identidad del revisor, la revocación y la auditoría (`EVALS_CLI` para usar la CLI local en lugar del contenedor).
 - `security.http`: las mismas peticiones para REST Client / IntelliJ.
+
+## 10-postgres
+
+- `demo.sh`: estado, importación idempotente desde `.data/`, 40 escrituras concurrentes en la auditoría (cadena íntegra) y consultas SQL con su plan de ejecución.
+- `queries.sql`: pass rate en el tiempo, casos que más fallan, producción por hora, acuerdo por revisor, baselines con `force`, denegaciones y claves por rol.

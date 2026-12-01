@@ -18,7 +18,7 @@ async function main(): Promise<number> {
     pretty: config.LOG_PRETTY,
     destination: 2,
   });
-  const container = buildContainer(config, logger);
+  const container = await buildContainer(config, logger);
   try {
     return await runCli(process.argv.slice(2), container.services, {
       actor: `cli:${userInfo().username}`,

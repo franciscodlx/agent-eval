@@ -65,6 +65,8 @@ Uso:
       roles: viewer · operator · reviewer · ingest · admin
   agent-evals keys list · agent-evals keys revoke <id>
   agent-evals audit list [--limit n] · agent-evals audit verify   (verify: exit 1 si la cadena está rota)
+  agent-evals storage status          Backend (file/postgres), versión de esquema, conteos y cadena de auditoría
+  agent-evals storage import          Copia los datos de .data/ (archivos) a PostgreSQL (idempotente)
   agent-evals compare <runId>          Compara una corrida con el baseline
   agent-evals baseline <runId> [--force]  Promueve una corrida a baseline (--force si no pasa los gates)
   agent-evals list [--suite <s>]       Corridas recientes
@@ -98,6 +100,8 @@ export async function runCli(argv: readonly string[], app: AppServices, io: CliI
         return await keysCommand(rest, app, io);
       case 'audit':
         return await auditCommand(rest, app, io);
+      case 'storage':
+        return await storageCommand(rest, app, io);
       case 'robustness':
         return await robustnessCommand(rest, app, io);
       case 'compare': {
@@ -451,5 +455,42 @@ async function auditCommand(args: readonly string[], app: AppServices, io: CliIO
     }
     default:
       return usage(io, 'Uso: audit list [--limit n] · audit verify');
+  }
+}
+
+async function storageCommand(args: readonly string[], app: AppServices, io: CliIO): Promise<number> {
+  switch (args[0] ?? '') {
+    case 'status': {
+      const s = await app.storage.status();
+      io.out(
+        `Almacenamiento: ${s.backend}${s.schemaVersion === null ? '' : ` · esquema v${s.schemaVersion}`}`,
+      );
+      io.out(
+        `  corridas ${s.counts.runs} · muestras ${s.counts.samples} · experimentos ${s.counts.experiments} · ` +
+          `claves ${s.counts.keys} · auditoría ${s.counts.audit}`,
+      );
+      io.out(`  cadena de auditoría: ${s.audit.valid ? 'íntegra' : `ROTA en #${s.audit.brokenAt ?? '?'}`}`);
+      if (s.importable) io.out('  ⚠ hay datos en archivos sin importar: agent-evals storage import');
+      return s.audit.valid ? ExitCode.ok : ExitCode.regression;
+    }
+    case 'import': {
+      const r = await app.storage.importFromFiles();
+      await auditCli(app, io, 'storage.import', 'postgres', {
+        runs: r.runs,
+        samples: r.samples,
+        experiments: r.experiments,
+        keys: r.keys,
+        audit: r.audit,
+      });
+      io.out(
+        `✔ Importado: ${r.runs} corridas · ${r.samples} muestras · ${r.experiments} experimentos · ${r.keys} claves · ` +
+          (r.auditSkipped
+            ? 'auditoría ya importada'
+            : `${r.audit} entradas de auditoría (cadena conservada)`),
+      );
+      return ExitCode.ok;
+    }
+    default:
+      return usage(io, 'Uso: storage status · storage import');
   }
 }

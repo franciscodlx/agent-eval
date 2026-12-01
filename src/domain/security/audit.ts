@@ -15,6 +15,7 @@ export const AUDIT_ACTIONS = [
   'calibration.export',
   'key.create',
   'key.revoke',
+  'storage.import',
   'access.denied',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

@@ -23,6 +23,12 @@ const EnvSchema = z.object({
   TRACE_UI_URL: z.url().optional(),
 
   DATA_DIR: z.string().default('.data'),
+  /** file (por defecto): JSON en DATA_DIR. postgres: requiere DATABASE_URL; aplica migraciones al arrancar. */
+  STORAGE: z.enum(['file', 'postgres']).default('file'),
+  DATABASE_URL: z
+    .string()
+    .regex(/^postgres(ql)?:\/\//, 'debe empezar con postgres://')
+    .optional(),
   SUITES_DIR: z.string().default('evals/suites'),
   BASELINES_DIR: z.string().default('evals/baselines'),
   PUBLIC_DIR: z.string().default('public'),
@@ -55,6 +61,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const hasCredentials = Boolean(parsed.data.ANTHROPIC_API_KEY ?? parsed.data.ANTHROPIC_AUTH_TOKEN);
   if (parsed.data.EVAL_MODE === 'live' && !hasCredentials) {
     throw new Error('EVAL_MODE=live requiere ANTHROPIC_API_KEY o ANTHROPIC_AUTH_TOKEN');
+  }
+  if (parsed.data.STORAGE === 'postgres' && !parsed.data.DATABASE_URL) {
+    throw new Error('STORAGE=postgres requiere DATABASE_URL');
   }
   if (parsed.data.AUTH_MODE === 'off' && parsed.data.NODE_ENV === 'production') {
     throw new Error('AUTH_MODE=off no está permitido con NODE_ENV=production');

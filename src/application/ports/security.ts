@@ -21,4 +21,9 @@ export interface AuditLog {
   append(event: AuditEvent): Promise<AuditEntry>;
   /** Todas las entradas, en orden. */
   all(): Promise<AuditEntry[]>;
+  /**
+   * Copia entradas ya encadenadas (migración entre almacenamientos) conservando seq, fechas y
+   * hashes. Solo sobre una bitácora vacía: mezclar dos cadenas rompería la verificación.
+   */
+  import(entries: readonly AuditEntry[]): Promise<void>;
 }
