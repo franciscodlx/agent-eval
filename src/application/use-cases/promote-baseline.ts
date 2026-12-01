@@ -25,6 +25,10 @@ export class PromoteBaseline {
     if (run.status !== 'completed') {
       throw new DomainError('Solo una corrida completada puede ser baseline', 'run_not_completed');
     }
+    if (run.context.purpose === 'robustness') {
+      // Incluye variantes perturbadas: no es comparable con el dataset real. Ni con force.
+      throw new DomainError('Una corrida de robustez no puede ser baseline', 'not_promotable');
+    }
     if (options.force !== true) {
       const report = await this.compare.forRun(run);
       const failed = report.gates.filter((g) => g.status === 'fail').map((g) => g.gate);

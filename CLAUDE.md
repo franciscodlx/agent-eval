@@ -12,6 +12,7 @@ Plataforma de evals y observabilidad de agentes (Node 22 + TypeScript estricto, 
 - `pnpm evals monitor [<suite>]` — drift en producción (exit 1 = alerta).
 - `pnpm evals review queue|stats|export <suite>` · `review label <sampleId> pass|fail --reviewer <r>` — revisión humana (stats: exit 1 = fugas sobre el máximo).
 - `pnpm evals experiment <suite> --a <v> --b <v> [--pairwise]` · `experiment --runs <idA> <idB>` — A/B pareado (exit 1 = B significativamente peor).
+- `pnpm evals robustness <suite> [--kinds a,b] [--tags] [--variant]` — pruebas metamórficas (exit 1 = frágil).
 - `examples/` — archivos de prueba por iteración (`.http`, payloads JSON, `demo.sh`).
 - `pnpm dev` — servidor con recarga.
 
@@ -19,6 +20,7 @@ Plataforma de evals y observabilidad de agentes (Node 22 + TypeScript estricto, 
 
 - Clean Architecture: `domain` puro → `application` (casos de uso + puertos) → `infrastructure` / `presentation` → `main`. ESLint falla si se cruza una frontera.
 - Trayectorias: los casos con herramientas deben declarar `expectedTrajectory` (orden + argumentos clave). Usa `strict` con `steps: []` para "no debe llamar herramientas". En las trazas solo van los nombres de herramientas, nunca los argumentos.
+- Robustez: una perturbación nunca debe cambiar el significado (no toques entidades: `ORD-XXXX`, números) y debe ser determinista (semilla por caso/tipo). Para regex sobre texto en español usa límites Unicode (`(?<!\p{L})…(?!\p{L})`), no `\b`: `\b` es ASCII y falla con acentos. No "arregles" el doble offline para que pase robustez: su fragilidad es la demo.
 - Conversaciones: los agentes son sin estado; el historial lo pasa el runner (`invoke(input, signal, history)`). No guardes estado entre llamadas en un `AgentUnderTest`: rompería la reproducibilidad y mezclaría casos. Las expectativas del caso aplican a la respuesta final; las de cada turno van en `followUps`.
 - Gates que comparan con el baseline: si el dataset puede haber cambiado, compara solo los casos comunes (como `tool_calls_increase`).
 - Experimentos: la decisión es solo por pass rate (McNemar). Los intervalos de scorers son hallazgos secundarios, no los uses para decidir. El bootstrap lleva semilla fija: no la quites, el reporte debe ser reproducible. El juez por pares se consulta siempre en ambos órdenes.

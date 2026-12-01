@@ -10,6 +10,7 @@ import { PromoteBaseline } from '../../src/application/use-cases/promote-baselin
 import { QueryRuns } from '../../src/application/use-cases/query-runs.js';
 import { ReviewProduction } from '../../src/application/use-cases/review-production.js';
 import { RunExperiment } from '../../src/application/use-cases/run-experiment.js';
+import { RunRobustness } from '../../src/application/use-cases/run-robustness.js';
 import { RunSuite } from '../../src/application/use-cases/run-suite.js';
 import type { AgentOutput } from '../../src/domain/agent/agent-output.js';
 import type { CalibrationExample } from '../../src/domain/calibration/calibration.js';
@@ -25,6 +26,7 @@ import {
   InMemorySuiteRepository,
 } from '../../src/infrastructure/persistence/memory/in-memory.js';
 import { HeuristicPairwiseJudge } from '../../src/infrastructure/judges/pairwise-judges.js';
+import { RuleBasedPerturber } from '../../src/infrastructure/robustness/perturbers.js';
 import { silentLogger } from '../../src/infrastructure/system/logger.js';
 import { RecordingTelemetry } from '../../src/infrastructure/telemetry/recording-telemetry.js';
 import type { AppServices } from '../../src/presentation/app-services.js';
@@ -109,6 +111,9 @@ export class RecordingMetrics implements EvalMetrics {
   }
   experimentFinished(data: Parameters<EvalMetrics['experimentFinished']>[0]): void {
     this.events.push({ type: 'experimentFinished', data });
+  }
+  robustnessMeasured(data: Parameters<EvalMetrics['robustnessMeasured']>[0]): void {
+    this.events.push({ type: 'robustnessMeasured', data });
   }
 }
 
@@ -202,6 +207,7 @@ export function buildTestApp(
     samples: new ProductionSamples(suites, samples, scorers, telemetry, clock, ids, metrics),
     monitor: new MonitorProduction(suites, samples, metrics),
     review: new ReviewProduction(suites, samples, clock, metrics),
+    robustness: new RunRobustness(suites, runs, runSuite, new RuleBasedPerturber(), metrics),
     experiments: new RunExperiment({
       suites,
       runs,

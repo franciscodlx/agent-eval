@@ -1,7 +1,7 @@
 import { computeAgreement, type AgreementMetrics, type LabeledVerdict } from '../calibration/calibration.js';
 import type { ProductionSample } from '../production/production-sample.js';
 import { verdictOf, type GateResult } from '../shared/gate.js';
-import { round, wilsonInterval } from '../shared/stats.js';
+import { hashString, round, wilsonInterval } from '../shared/stats.js';
 
 export { wilsonInterval };
 
@@ -56,17 +56,7 @@ const PRIORITY: Record<ReviewReason, number> = { auto_fail: 1, borderline: 2, au
  * en la misma franja y la auditoría deja de ser aleatoria.
  */
 export function auditBucket(id: string): number {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < id.length; i++) {
-    hash ^= id.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  hash ^= hash >>> 16;
-  hash = Math.imul(hash, 0x85ebca6b);
-  hash ^= hash >>> 13;
-  hash = Math.imul(hash, 0xc2b2ae35);
-  hash ^= hash >>> 16;
-  return (hash >>> 0) / 4_294_967_296;
+  return hashString(id) / 4_294_967_296;
 }
 
 /**

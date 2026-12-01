@@ -1,5 +1,6 @@
 import type { MonitoringSpec } from '../production/drift.js';
 import type { ReviewSpec } from '../review/review.js';
+import type { RobustnessSpec } from '../robustness/robustness.js';
 
 /** Definición declarativa de una suite: qué agente, qué dataset, cómo puntuar y qué bloquea el CI. */
 
@@ -74,6 +75,8 @@ export interface SuiteDefinition {
   readonly monitoring?: MonitoringSpec;
   /** Cola de revisión humana del tráfico de producción. */
   readonly review?: ReviewSpec;
+  /** Pruebas metamórficas: perturbaciones a aplicar y robustez mínima. */
+  readonly robustness?: RobustnessSpec;
 }
 
 export const scorerName = (spec: ScorerSpec): string => spec.name ?? spec.type;

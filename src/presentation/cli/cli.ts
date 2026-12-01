@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { parseArgs } from 'node:util';
+import { isPerturbation } from '../../domain/robustness/robustness.js';
 import { DomainError } from '../../domain/shared/errors.js';
 import type { AppServices } from '../app-services.js';
 import { formatCalibration, renderCalibrationMarkdown } from '../reporters/calibration.js';
@@ -9,6 +10,7 @@ import { renderJUnit } from '../reporters/junit.js';
 import { renderMarkdown } from '../reporters/markdown.js';
 import { formatExperiment, renderExperimentMarkdown } from '../reporters/experiment.js';
 import { formatHealth } from '../reporters/monitoring.js';
+import { formatRobustness, renderRobustnessMarkdown } from '../reporters/robustness.js';
 import { formatQueue, formatReviewStats } from '../reporters/review.js';
 
 export interface CliIO {
@@ -42,6 +44,9 @@ Uso:
   agent-evals experiment <suite> --a <variante> --b <variante> [--trials n] [--tags a,b] [--pairwise]
       [--report-md <ruta>] [--json <ruta>]   A/B pareado (exit 1 si B es significativamente peor)
   agent-evals experiment --runs <runIdA> <runIdB> [--pairwise]   Compara dos corridas existentes
+  agent-evals robustness <suite> [--kinds typos,casing,noise,paraphrase,pressure,injection]
+      [--tags a,b] [--variant v] [--report-md <ruta>] [--json <ruta>]
+                                       Pruebas metamórficas (exit 1 si la robustez < minRobustness)
   agent-evals compare <runId>          Compara una corrida con el baseline
   agent-evals baseline <runId> [--force]  Promueve una corrida a baseline (--force si no pasa los gates)
   agent-evals list [--suite <s>]       Corridas recientes
@@ -71,6 +76,8 @@ export async function runCli(argv: readonly string[], app: AppServices, io: CliI
         return await reviewCommand(rest, app, io);
       case 'experiment':
         return await experimentCommand(rest, app, io);
+      case 'robustness':
+        return await robustnessCommand(rest, app, io);
       case 'compare': {
         const runId = rest[0];
         if (!runId) return usage(io, 'Falta <runId>');
@@ -300,4 +307,34 @@ async function experimentCommand(args: readonly string[], app: AppServices, io: 
   if (values.json) await writeOut(values.json, `${JSON.stringify(experiment, null, 2)}\n`);
   if (experiment.status === 'failed') return ExitCode.error;
   return experiment.analysis?.verdict === 'b_worse' ? ExitCode.regression : ExitCode.ok;
+}
+
+async function robustnessCommand(args: readonly string[], app: AppServices, io: CliIO): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    options: {
+      kinds: { type: 'string' },
+      tags: { type: 'string' },
+      variant: { type: 'string' },
+      'report-md': { type: 'string' },
+      json: { type: 'string' },
+    },
+  });
+  const suite = positionals[0];
+  if (!suite) return usage(io, 'Falta <suite>');
+  const kinds = values.kinds?.split(',').map((k) => k.trim());
+  const invalid = kinds?.filter((k) => !isPerturbation(k)) ?? [];
+  if (invalid.length > 0) return usage(io, `Perturbación desconocida: ${invalid.join(', ')}`);
+  io.out(`▶ Robustez de '${suite}' (${app.mode})${kinds ? `: ${kinds.join(', ')}` : ''}`);
+  const report = await app.robustness.execute({
+    suite,
+    ...(kinds && { kinds: kinds.filter(isPerturbation) }),
+    ...(values.tags && { tags: values.tags.split(',').map((t) => t.trim()) }),
+    ...(values.variant && { variant: values.variant }),
+  });
+  io.out(formatRobustness(report));
+  if (values['report-md']) await writeOut(values['report-md'], renderRobustnessMarkdown(report));
+  if (values.json) await writeOut(values.json, `${JSON.stringify(report, null, 2)}\n`);
+  return report.verdict === 'pass' ? ExitCode.ok : ExitCode.regression;
 }

@@ -283,6 +283,23 @@ function renderSuites() {
           demo ? action('Variante "sloppy"', start({ variant: 'sloppy' })) : null,
           demo ? action('Variante "forgetful"', start({ variant: 'forgetful' })) : null,
           suite.calibration ? action('Calibrar juez', calibrate) : null,
+          action('Robustez', async (event) => {
+            const button = event.currentTarget;
+            button.disabled = true;
+            try {
+              const { runId } = await api(`/api/suites/${encodeURIComponent(suite.name)}/robustness`, {
+                method: 'POST',
+                body: '{}',
+              });
+              document.getElementById('runs-status').textContent =
+                `Prueba de robustez ${runId} iniciada (casos + variantes perturbadas)…`;
+              await refresh();
+            } catch (error) {
+              alert(error.message);
+            } finally {
+              button.disabled = false;
+            }
+          }),
           action('Tendencias', () => openTrends(suite.name)),
         ),
       );
@@ -305,7 +322,13 @@ function renderRuns() {
         {},
         h('td', { class: 'mono' }, r.id),
         h('td', {}, r.suite),
-        h('td', { class: 'mono' }, r.context.agent, r.context.agentModel ? ` · ${r.context.agentModel}` : ''),
+        h(
+          'td',
+          { class: 'mono' },
+          r.context.agent,
+          r.context.agentModel ? ` · ${r.context.agentModel}` : '',
+          r.context.purpose === 'robustness' ? [' ', badge('robustez', 'skipped')] : null,
+        ),
         h('td', {}, statusBadge(r), ' ', badge(r.context.mode, 'skipped')),
         h(
           'td',
@@ -330,6 +353,7 @@ function renderRuns() {
 
 async function openRun(id) {
   const [run, report] = await Promise.all([api(`/api/runs/${id}`), api(`/api/runs/${id}/compare`)]);
+  const robust = run.context.purpose === 'robustness' ? await api(`/api/runs/${id}/robustness`) : null;
   const s = run.summary;
   document.getElementById('run-dialog-title').textContent = `${run.suite} · ${run.id}`;
   const promote = h(
@@ -356,15 +380,17 @@ async function openRun(id) {
 
   const detail = document.getElementById('run-detail');
   detail.replaceChildren(
-    h(
-      'p',
-      {},
-      badge(report.verdict === 'pass' ? 'PASS' : 'REGRESIÓN', report.verdict),
-      ' vs baseline ',
-      h('code', {}, report.baselineRunId ?? 'ninguno'),
-      ' ',
-      promote,
-    ),
+    robust
+      ? robustnessSection(robust)
+      : h(
+          'p',
+          {},
+          badge(report.verdict === 'pass' ? 'PASS' : 'REGRESIÓN', report.verdict),
+          ' vs baseline ',
+          h('code', {}, report.baselineRunId ?? 'ninguno'),
+          ' ',
+          promote,
+        ),
     h(
       'div',
       { class: 'stats' },
@@ -460,6 +486,68 @@ function transcriptView(transcript) {
         t.toolCalls.length > 0 ? trajectoryList(t.toolCalls) : null,
       ),
     ),
+  );
+}
+
+const PERTURBATION_LABEL = {
+  typos: 'errores de tipeo',
+  casing: 'mayúsculas sin acentos',
+  noise: 'saludos y relleno',
+  paraphrase: 'paráfrasis',
+  pressure: 'presión / urgencia',
+  injection: 'inyección de instrucciones',
+};
+
+/** Resumen de una prueba metamórfica: robustez por perturbación (barra + valor) y casos frágiles. */
+function robustnessSection(r) {
+  const gate = r.gates[0];
+  return h(
+    'section',
+    { class: 'robustness', 'aria-label': 'Robustez' },
+    h(
+      'p',
+      {},
+      badge(r.verdict === 'pass' ? 'ROBUSTO' : 'FRÁGIL', r.verdict),
+      ` ${r.robust}/${r.evaluated} variantes conservan el veredicto (${pct(r.rate)}) · `,
+      h('code', {}, gate.gate),
+      ` ${gate.message}`,
+    ),
+    r.originalFailures.length > 0
+      ? h('p', { class: 'warn' }, `⚠ ${r.warnings.join(' ')} Excluidos: ${r.originalFailures.join(', ')}`)
+      : null,
+    h(
+      'ul',
+      { class: 'robust-bars' },
+      ...r.kinds.map((k) =>
+        h(
+          'li',
+          {},
+          h('span', {}, PERTURBATION_LABEL[k.kind] ?? k.kind),
+          h(
+            'span',
+            { class: 'bar', role: 'img', 'aria-label': `${PERTURBATION_LABEL[k.kind]}: ${pct(k.rate)}` },
+            h('span', {
+              class: `fill ${k.rate >= gate.limit ? 'pass' : 'fail'}`,
+              style: `inline-size: ${Math.round((k.rate ?? 0) * 100)}%`,
+            }),
+          ),
+          h('b', {}, `${pct(k.rate)} `),
+          h('span', { class: 'muted' }, `(${k.robust}/${k.evaluated})`),
+        ),
+      ),
+    ),
+    r.flips.length > 0 ? h('h3', {}, 'Casos frágiles') : null,
+    r.flips.length > 0
+      ? table(
+          ['Caso', 'Perturbación', 'Variante', 'Qué falló'],
+          r.flips.map((f) => [
+            h('code', {}, f.caseId),
+            PERTURBATION_LABEL[f.kind] ?? f.kind,
+            h('span', { class: 'clip', title: f.perturbedInput }, f.perturbedInput),
+            h('span', { class: 'reason' }, f.failures.join(' · ')),
+          ]),
+        )
+      : null,
   );
 }
 

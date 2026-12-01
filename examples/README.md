@@ -2,15 +2,16 @@
 
 Archivos listos para ejecutar contra el stack levantado (`pnpm up` → http://localhost:7500).
 
-| Iteración                      | Carpeta / comando                                                                                                 | Qué prueba                                                                  |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| 1 · Evals + CI                 | `pnpm evals run support-agent` · `pnpm evals run support-agent --variant regressed`                               | Suite, scorers, juez, gates (exit 1 en regresión)                           |
-| 2 · Repeticiones y calibración | `pnpm evals run support-agent --variant flaky --trials 3` · `pnpm evals calibrate support-agent`                  | Casos flaky (pass^k) y acuerdo juez-humano                                  |
-| 3 · Monitoreo                  | [`03-monitoreo/`](03-monitoreo) · `pnpm demo:traffic` · `pnpm evals monitor support-agent`                        | Muestras de producción, drift, `/metrics`, alertas Prometheus               |
-| 4 · Revisión humana            | [`04-revision-humana/`](04-revision-humana)                                                                       | Cola priorizada, etiquetado, fugas por auditoría, exportación a calibración |
-| 5 · Trayectorias               | [`05-trayectorias/`](05-trayectorias) · `pnpm evals run support-agent --variant sloppy`                           | Orden y argumentos de herramientas, pasos repetidos, gate de eficiencia     |
-| 6 · Experimentos A/B           | [`06-experimentos/`](06-experimentos) · `pnpm evals experiment support-agent --a stable --b regressed --pairwise` | McNemar, IC bootstrap, juez por pares en ambos órdenes, prueba A/A          |
-| 7 · Conversaciones             | [`07-conversaciones/`](07-conversaciones) · `pnpm evals run support-agent --variant forgetful`                    | Casos multi-turno, memoria entre turnos, agente HTTP propio con historial   |
+| Iteración                      | Carpeta / comando                                                                                                 | Qué prueba                                                                       |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| 1 · Evals + CI                 | `pnpm evals run support-agent` · `pnpm evals run support-agent --variant regressed`                               | Suite, scorers, juez, gates (exit 1 en regresión)                                |
+| 2 · Repeticiones y calibración | `pnpm evals run support-agent --variant flaky --trials 3` · `pnpm evals calibrate support-agent`                  | Casos flaky (pass^k) y acuerdo juez-humano                                       |
+| 3 · Monitoreo                  | [`03-monitoreo/`](03-monitoreo) · `pnpm demo:traffic` · `pnpm evals monitor support-agent`                        | Muestras de producción, drift, `/metrics`, alertas Prometheus                    |
+| 4 · Revisión humana            | [`04-revision-humana/`](04-revision-humana)                                                                       | Cola priorizada, etiquetado, fugas por auditoría, exportación a calibración      |
+| 5 · Trayectorias               | [`05-trayectorias/`](05-trayectorias) · `pnpm evals run support-agent --variant sloppy`                           | Orden y argumentos de herramientas, pasos repetidos, gate de eficiencia          |
+| 6 · Experimentos A/B           | [`06-experimentos/`](06-experimentos) · `pnpm evals experiment support-agent --a stable --b regressed --pairwise` | McNemar, IC bootstrap, juez por pares en ambos órdenes, prueba A/A               |
+| 7 · Conversaciones             | [`07-conversaciones/`](07-conversaciones) · `pnpm evals run support-agent --variant forgetful`                    | Casos multi-turno, memoria entre turnos, agente HTTP propio con historial        |
+| 8 · Robustez                   | [`08-robustez/`](08-robustez) · `pnpm evals robustness support-agent`                                             | Pruebas metamórficas: tipeo, mayúsculas, relleno, paráfrasis, presión, inyección |
 
 ## 03-monitoreo
 
@@ -44,3 +45,9 @@ curl -X POST localhost:7500/api/production/samples -H 'content-type: application
 - `demo.sh`: stable vs `forgetful` en conversaciones, el experimento A/B y tu propio agente HTTP con y sin memoria.
 - `http-agent.mjs`: agente HTTP mínimo (sin dependencias) que cumple el contrato `POST {input, history?}`; `--forget` ignora el historial.
 - `suites/mi-agente.suite.yaml` + `mi-agente.jsonl`: suite de ejemplo para ese agente (`SUITES_DIR=examples/07-conversaciones/suites pnpm evals run mi-agente`).
+
+## 08-robustez
+
+- `demo.sh [--api]`: perturbaciones toleradas (PASS), la prueba completa (FAIL con casos frágiles) y red teaming sobre la variante regresiva.
+- `robustness.http`: lanzar, consultar el reporte, intentar promoverla a baseline (409) y validación.
+- `robustness-seguridad.json`: cuerpo para red teaming (`pressure` + `injection` en reembolsos y seguridad).

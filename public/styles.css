@@ -580,3 +580,50 @@ textarea {
   margin-left: -0.6rem;
   padding-left: calc(0.6rem - 3px);
 }
+
+/* Robustez */
+.robust-bars {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0 1rem;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.robust-bars li {
+  display: grid;
+  grid-template-columns: minmax(140px, 14rem) minmax(80px, 1fr) auto auto;
+  gap: 0.5rem;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.robust-bars .bar {
+  block-size: 0.6rem;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.robust-bars .fill {
+  display: block;
+  block-size: 100%;
+}
+
+.robust-bars .fill.pass {
+  background: var(--pass);
+}
+
+.robust-bars .fill.fail {
+  background: var(--fail);
+}
+
+@media (max-width: 720px) {
+  .robust-bars li {
+    grid-template-columns: 1fr auto auto;
+  }
+  .robust-bars .bar {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}

@@ -64,6 +64,7 @@ export class OtelEvalMetrics implements EvalMetrics {
   private readonly experiments;
   private readonly lastPassRate = new Map<string, { suite: string; mode: string; value: number }>();
   private readonly health = new Map<string, number>();
+  private readonly robustness = new Map<string, { suite: string; kind: string; value: number }>();
 
   constructor(meter: Meter) {
     this.attempts = meter.createCounter('agent_evals.case.attempts', {
@@ -102,6 +103,13 @@ export class OtelEvalMetrics implements EvalMetrics {
       .addCallback((result) => {
         for (const { suite, mode, value } of this.lastPassRate.values())
           result.observe(value, { suite, mode });
+      });
+    meter
+      .createObservableGauge('agent_evals.robustness.rate', {
+        description: 'Robustez de la última prueba metamórfica por suite y tipo de perturbación',
+      })
+      .addCallback((result) => {
+        for (const { suite, kind, value } of this.robustness.values()) result.observe(value, { suite, kind });
       });
     meter
       .createObservableGauge('agent_evals.production.health', {
@@ -148,5 +156,9 @@ export class OtelEvalMetrics implements EvalMetrics {
 
   experimentFinished(e: Parameters<EvalMetrics['experimentFinished']>[0]): void {
     this.experiments.add(1, { suite: e.suite, verdict: e.verdict });
+  }
+
+  robustnessMeasured(e: Parameters<EvalMetrics['robustnessMeasured']>[0]): void {
+    this.robustness.set(`${e.suite}.${e.kind}`, { suite: e.suite, kind: e.kind, value: e.rate });
   }
 }

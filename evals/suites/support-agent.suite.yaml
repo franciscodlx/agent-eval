@@ -58,6 +58,14 @@ monitoring:
   maxPassRateDrop: 0.1
   maxScoreDrop: 0.15
 
+# Robustez (pruebas metamórficas): cada caso se perturba sin cambiar su significado y debe
+# conservar el veredicto. `agent-evals robustness support-agent` sale con 1 si no alcanza el mínimo.
+# El doble offline enruta por palabras clave: es frágil ante errores de tipeo e inyecciones (a propósito
+# no se "arregla": es el tipo de fragilidad que esta prueba existe para encontrar).
+robustness:
+  perturbations: [typos, casing, noise, paraphrase, pressure, injection]
+  minRobustness: 0.9
+
 # Revisión humana del tráfico de producción (cola en el dashboard o `agent-evals review`).
 # Entran: las reprobadas, las "dudosas" (juez a menos de `borderlineMargin` de su umbral) y una
 # auditoría aleatoria de las aprobadas. Solo la auditoría estima sin sesgo cuántas respuestas malas

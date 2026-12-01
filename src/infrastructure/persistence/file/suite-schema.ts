@@ -140,6 +140,16 @@ export const SuiteSchema = z
       })
       .strict()
       .optional(),
+    robustness: z
+      .object({
+        perturbations: z
+          .array(z.enum(['typos', 'casing', 'noise', 'paraphrase', 'pressure', 'injection']))
+          .min(1)
+          .optional(),
+        minRobustness: ratio.optional(),
+      })
+      .strict()
+      .optional(),
     review: z
       .object({
         auditRate: ratio.optional(),

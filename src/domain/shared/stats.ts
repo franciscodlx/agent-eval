@@ -80,3 +80,22 @@ export function bootstrapMeanCI(
   const at = (q: number): number => means[Math.min(means.length - 1, Math.floor(q * means.length))] ?? 0;
   return { mean: round(mean(diffs)), low: round(at(0.025)), high: round(at(0.975)) };
 }
+
+/**
+ * Hash de 32 bits sin signo: FNV-1a + finalizador fmix32 (MurmurHash3). Sin la mezcla final,
+ * textos parecidos (`smp_0001`, `smp_0002`…) caen en la misma franja. Sirve como semilla
+ * determinista (auditoría aleatoria, perturbaciones reproducibles).
+ */
+export function hashString(text: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  hash ^= hash >>> 16;
+  hash = Math.imul(hash, 0x85ebca6b);
+  hash ^= hash >>> 13;
+  hash = Math.imul(hash, 0xc2b2ae35);
+  hash ^= hash >>> 16;
+  return hash >>> 0;
+}

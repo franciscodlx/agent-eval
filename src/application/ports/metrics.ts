@@ -1,5 +1,6 @@
 import type { ExperimentVerdict } from '../../domain/experiment/experiment.js';
 import type { HealthStatus } from '../../domain/production/drift.js';
+import type { PerturbationKind } from '../../domain/robustness/robustness.js';
 import type { ReviewReason } from '../../domain/review/review.js';
 import type { RunMode } from '../../domain/run/eval-run.js';
 import type { Score } from '../../domain/scoring/score.js';
@@ -34,6 +35,11 @@ export interface EvalMetrics {
     readonly agrees: boolean;
   }): void;
   experimentFinished(e: { readonly suite: string; readonly verdict: ExperimentVerdict }): void;
+  robustnessMeasured(e: {
+    readonly suite: string;
+    readonly kind: PerturbationKind;
+    readonly rate: number;
+  }): void;
 }
 
 export const noopMetrics: EvalMetrics = {
@@ -43,4 +49,5 @@ export const noopMetrics: EvalMetrics = {
   productionHealth: () => undefined,
   sampleReviewed: () => undefined,
   experimentFinished: () => undefined,
+  robustnessMeasured: () => undefined,
 };

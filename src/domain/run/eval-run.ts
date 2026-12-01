@@ -89,6 +89,8 @@ export interface RunSummary {
 /** Contexto reproducible de la corrida: qué se evaluó, en qué commit y con qué modelos. */
 export interface RunContext {
   readonly mode: RunMode;
+  /** `robustness`: el dataset incluye variantes perturbadas; no sirve como baseline. */
+  readonly purpose?: 'standard' | 'robustness';
   readonly agent: string;
   readonly agentModel?: string;
   readonly judgeModel?: string;

@@ -29,6 +29,9 @@ export interface RunSuiteOptions {
   readonly tags?: readonly string[];
   /** Sobrescribe `trials` de la suite: repeticiones por caso para medir estabilidad. */
   readonly trials?: number;
+  /** Uso interno: reemplaza el dataset (p. ej. casos originales + variantes perturbadas). */
+  readonly cases?: readonly EvalCase[];
+  readonly purpose?: 'standard' | 'robustness';
   readonly onCaseFinished?: (result: CaseResult, done: number, total: number) => void;
 }
 
@@ -72,7 +75,12 @@ export class RunSuite {
   async start(suiteName: string, options: RunSuiteOptions = {}): Promise<StartedRun> {
     const { suites, runs, agents, scorers, clock, ids, logger, mode, source, judge } = this.deps;
     const suite = await suites.get(suiteName);
-    const dataset = filterByTags(await suites.loadDataset(suite), options.tags ?? []);
+    const dataset = options.cases
+      ? { name: suite.dataset, cases: options.cases }
+      : filterByTags(await suites.loadDataset(suite), options.tags ?? []);
+    if (dataset.cases.length === 0) {
+      throw new DomainError('No hay casos para ejecutar (revisa las etiquetas)', 'empty_selection');
+    }
     const agentSpec =
       options.variant !== undefined && suite.agent.type === 'support-demo'
         ? { ...suite.agent, variant: options.variant }
@@ -91,6 +99,7 @@ export class RunSuite {
       status: 'running',
       context: {
         mode,
+        ...(options.purpose === 'robustness' && { purpose: 'robustness' as const }),
         agent: agent.name,
         ...(agent.model !== undefined && { agentModel: agent.model }),
         ...(usesJudge && { judgeModel: judge.model }),

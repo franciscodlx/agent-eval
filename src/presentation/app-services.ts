@@ -6,6 +6,7 @@ import type { ProductionSamples } from '../application/use-cases/production-samp
 import type { PromoteBaseline } from '../application/use-cases/promote-baseline.js';
 import type { QueryRuns } from '../application/use-cases/query-runs.js';
 import type { ReviewProduction } from '../application/use-cases/review-production.js';
+import type { RunRobustness } from '../application/use-cases/run-robustness.js';
 import type { RunExperiment } from '../application/use-cases/run-experiment.js';
 import type { RunSuite } from '../application/use-cases/run-suite.js';
 
@@ -21,6 +22,7 @@ export interface AppServices {
   readonly monitor: MonitorProduction;
   readonly review: ReviewProduction;
   readonly experiments: RunExperiment;
+  readonly robustness: RunRobustness;
   /** URL de la UI de trazas (Jaeger) para un traceId, si está configurada. */
   readonly traceUrl?: (traceId: string) => string;
 }

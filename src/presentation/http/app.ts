@@ -67,6 +67,17 @@ const CompareRunsBody = z
   .object({ runA: z.string().min(1), runB: z.string().min(1), pairwise: z.boolean().optional() })
   .strict();
 
+const RobustnessBody = z
+  .object({
+    kinds: z
+      .array(z.enum(['typos', 'casing', 'noise', 'paraphrase', 'pressure', 'injection']))
+      .min(1)
+      .optional(),
+    tags: z.array(z.string()).optional(),
+    variant: z.string().min(1).optional(),
+  })
+  .strict();
+
 const QueueReason = z.enum(['auto_fail', 'borderline', 'audit']).optional();
 
 const limitQuery = (q: unknown): number => {
@@ -202,6 +213,25 @@ export function createHttpApp(app: AppServices, options: HttpOptions): express.E
 
   server.get('/api/runs/:id', async (req: Request<{ id: string }>, res) => {
     res.json(await app.queries.get(req.params.id));
+  });
+
+  server.post('/api/suites/:suite/robustness', async (req: Request<{ suite: string }>, res) => {
+    const body = RobustnessBody.parse(req.body ?? {});
+    const started = await app.robustness.start({
+      suite: req.params.suite,
+      ...(body.kinds && { kinds: body.kinds }),
+      ...(body.tags && { tags: body.tags }),
+      ...(body.variant && { variant: body.variant }),
+    });
+    started.report.catch((error: unknown) => {
+      options.logger.error('prueba de robustez falló', { runId: started.runId, error: String(error) });
+    });
+    // La corrida sigue en segundo plano; el reporte, en GET /api/runs/:id/robustness.
+    res.status(202).json({ runId: started.runId });
+  });
+
+  server.get('/api/runs/:id/robustness', async (req: Request<{ id: string }>, res) => {
+    res.json(await app.robustness.report(req.params.id));
   });
 
   server.get('/api/runs/:id/compare', async (req: Request<{ id: string }>, res) => {
