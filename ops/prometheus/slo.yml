@@ -1,0 +1,75 @@
+# SLOs de la ingesta de producción (POST /api/production/samples): es la ruta crítica, la que
+# llama el backend del agente en cada respuesta. Si falla, se pierde evaluación online y drift.
+#
+#   Disponibilidad: 99.5% de peticiones sin error de servidor (5xx). Los 4xx (clave inválida,
+#                   cuerpo inválido, 429 por límite de tasa) son del cliente y no consumen presupuesto.
+#   Latencia:       99% de peticiones atendidas en < 250 ms.
+#
+# Alertas por tasa de consumo del presupuesto de error, multi-ventana (Google SRE workbook):
+# rápida = 14.4× durante 1 h y 5 min (agota el 2% del presupuesto mensual en 1 h → page);
+# lenta  = 6× durante 6 h y 30 min (agota el 5% en 6 h → ticket). La ventana corta evita que la
+# alerta siga sonando cuando el problema ya pasó.
+groups:
+  - name: agent-evals-slo-recording
+    rules:
+      - record: slo:ingest_requests:rate5m
+        expr: sum(rate(http_server_request_duration_count{http_route="/api/production/samples"}[5m]))
+
+      # Fracción de errores (5xx) por ventana. `or vector(0)`: sin ningún 5xx la serie del numerador
+      # no existe y la división daría "sin datos" en lugar de 0 (el panel quedaría vacío justo
+      # cuando todo va bien).
+      - record: slo:ingest_errors:ratio_rate5m
+        expr: |
+          (sum(rate(http_server_request_duration_count{http_route="/api/production/samples",http_response_status_code=~"5.."}[5m])) or vector(0))
+            / sum(rate(http_server_request_duration_count{http_route="/api/production/samples"}[5m]))
+      - record: slo:ingest_errors:ratio_rate30m
+        expr: |
+          (sum(rate(http_server_request_duration_count{http_route="/api/production/samples",http_response_status_code=~"5.."}[30m])) or vector(0))
+            / sum(rate(http_server_request_duration_count{http_route="/api/production/samples"}[30m]))
+      - record: slo:ingest_errors:ratio_rate1h
+        expr: |
+          (sum(rate(http_server_request_duration_count{http_route="/api/production/samples",http_response_status_code=~"5.."}[1h])) or vector(0))
+            / sum(rate(http_server_request_duration_count{http_route="/api/production/samples"}[1h]))
+      - record: slo:ingest_errors:ratio_rate6h
+        expr: |
+          (sum(rate(http_server_request_duration_count{http_route="/api/production/samples",http_response_status_code=~"5.."}[6h])) or vector(0))
+            / sum(rate(http_server_request_duration_count{http_route="/api/production/samples"}[6h]))
+
+      # Fracción de peticiones lentas (> 250 ms) por ventana.
+      - record: slo:ingest_slow:ratio_rate5m
+        expr: |
+          1 - sum(rate(http_server_request_duration_bucket{http_route="/api/production/samples",le="0.25"}[5m]))
+            / sum(rate(http_server_request_duration_count{http_route="/api/production/samples"}[5m]))
+      - record: slo:ingest_slow:ratio_rate1h
+        expr: |
+          1 - sum(rate(http_server_request_duration_bucket{http_route="/api/production/samples",le="0.25"}[1h]))
+            / sum(rate(http_server_request_duration_count{http_route="/api/production/samples"}[1h]))
+
+  - name: agent-evals-slo-alerts
+    rules:
+      - alert: IngestAvailabilityFastBurn
+        expr: slo:ingest_errors:ratio_rate1h > (14.4 * 0.005) and slo:ingest_errors:ratio_rate5m > (14.4 * 0.005)
+        labels: { severity: page, slo: ingest-availability }
+        annotations:
+          summary: 'Ingesta de producción: consumo rápido del presupuesto de error (SLO 99.5%)'
+          description: 'Más del 7.2% de las peticiones de ingesta fallan con 5xx en la última hora. Revisa /readyz y la base de datos.'
+
+      - alert: IngestAvailabilitySlowBurn
+        expr: slo:ingest_errors:ratio_rate6h > (6 * 0.005) and slo:ingest_errors:ratio_rate30m > (6 * 0.005)
+        labels: { severity: ticket, slo: ingest-availability }
+        annotations:
+          summary: 'Ingesta de producción: consumo sostenido del presupuesto de error (SLO 99.5%)'
+
+      - alert: IngestLatencyFastBurn
+        expr: slo:ingest_slow:ratio_rate1h > (14.4 * 0.01) and slo:ingest_slow:ratio_rate5m > (14.4 * 0.01)
+        labels: { severity: page, slo: ingest-latency }
+        annotations:
+          summary: 'Ingesta de producción: más del 14.4% de peticiones > 250 ms (SLO 99% < 250 ms)'
+
+      # La instancia no está lista (base de datos caída o drenando) durante más de 2 minutos.
+      - alert: AgentEvalsNotReady
+        expr: up{job="agent-evals"} == 0
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: 'agent-evals no responde al scrape de Prometheus'

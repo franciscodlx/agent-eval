@@ -1,0 +1,24 @@
+# Despliegue de referencia en Kubernetes (kustomize):
+#   kubectl kustomize deploy/k8s | kubectl apply -f -
+# Antes: crea el secreto (ver secret.example.yaml) y ajusta la imagen con `kustomize edit set image`.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: agent-evals
+labels:
+  - pairs:
+      app.kubernetes.io/name: agent-evals
+      app.kubernetes.io/part-of: agent-evals
+    includeSelectors: true
+resources:
+  - namespace.yaml
+  - serviceaccount.yaml
+  - configmap.yaml
+  - deployment.yaml
+  - service.yaml
+  - hpa.yaml
+  - pdb.yaml
+  - networkpolicy.yaml
+images:
+  - name: agent-evals
+    newName: ghcr.io/OWNER/agent-evals
+    newTag: '0.1.0'

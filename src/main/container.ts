@@ -16,6 +16,8 @@ import { AccessControl, AuditTrail } from '../application/use-cases/access-contr
 import { RunSuite } from '../application/use-cases/run-suite.js';
 import { StorageAdmin, type DataStores } from '../application/use-cases/storage-admin.js';
 import { DatasetCoverage } from '../application/use-cases/dataset-coverage.js';
+import { Readiness, type DependencyCheck } from '../application/use-cases/readiness.js';
+import { access, constants, mkdir } from 'node:fs/promises';
 import { ClaudeDrafter, RuleBasedDrafter } from '../infrastructure/coverage/drafters.js';
 import { FileCandidateRepository } from '../infrastructure/persistence/file/file-candidate-repository.js';
 import { DefaultAgentResolver } from '../infrastructure/agents/agent-resolver.js';
@@ -141,6 +143,24 @@ export async function buildContainer(config: Config, logger: Logger): Promise<Co
     caseTimeoutMs: config.CASE_TIMEOUT_MS,
     metrics: metrics.recorder,
   });
+  // Readiness: almacenamiento operativo y suites legibles (sin ellas no se puede evaluar nada).
+  const checks: DependencyCheck[] = [
+    db
+      ? { name: 'postgres', check: () => db.ping() }
+      : {
+          name: 'data_dir',
+          check: async () => {
+            await mkdir(resolve(config.DATA_DIR), { recursive: true });
+            await access(resolve(config.DATA_DIR), constants.W_OK);
+          },
+        },
+    {
+      name: 'suites',
+      check: async () => {
+        await suites.list();
+      },
+    },
+  ];
   const traceUi = config.TRACE_UI_URL?.replace(/\/$/, '');
   const services: AppServices = {
     mode: config.mode,
@@ -161,6 +181,8 @@ export async function buildContainer(config: Config, logger: Logger): Promise<Co
     review: new ReviewProduction(suites, samples, systemClock, metrics.recorder),
     access: new AccessControl(stores.keys, nodeCrypto, systemClock),
     audit: new AuditTrail(stores.audit, nodeCrypto),
+    readiness: new Readiness(checks),
+    metrics: metrics.recorder,
     coverage: new DatasetCoverage(
       suites,
       samples,

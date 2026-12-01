@@ -40,13 +40,29 @@ const server = app.listen(config.PORT, () => {
   });
 });
 
+// Timeouts: protegen contra clientes lentos (slowloris) y dejan keep-alive por encima del timeout
+// típico de un balanceador (60 s), para que no reutilice una conexión que el servidor ya cerró.
+server.headersTimeout = 15_000;
+server.requestTimeout = 60_000;
+server.keepAliveTimeout = 65_000;
+
+let shuttingDown = false;
 const shutdown = (signal: string): void => {
-  logger.info('apagando', { signal });
+  if (shuttingDown) return;
+  shuttingDown = true;
+  // 1) Readiness pasa a 503: el balanceador deja de enviar tráfico nuevo.
+  // 2) Tras SHUTDOWN_DRAIN_MS se cierra el servidor (termina lo que está en curso).
+  // 3) Se vacían trazas y métricas y se cierra la base de datos.
+  container.services.readiness.startDraining();
+  logger.info('apagando: drenando conexiones', { signal, drainMs: config.SHUTDOWN_DRAIN_MS });
   clearInterval(healthTimer);
-  server.close(() => {
-    void container.shutdown().finally(() => process.exit(0));
-  });
-  setTimeout(() => process.exit(1), 10_000).unref();
+  setTimeout(() => {
+    server.close(() => {
+      void container.shutdown().finally(() => process.exit(0));
+    });
+    server.closeIdleConnections();
+  }, config.SHUTDOWN_DRAIN_MS).unref();
+  setTimeout(() => process.exit(1), config.SHUTDOWN_DRAIN_MS + 15_000).unref();
 };
 process.on('SIGINT', () => {
   shutdown('SIGINT');

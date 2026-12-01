@@ -35,6 +35,13 @@ export interface EvalMetrics {
     readonly agrees: boolean;
   }): void;
   experimentFinished(e: { readonly suite: string; readonly verdict: ExperimentVerdict }): void;
+  /** Petición HTTP atendida (ruta como plantilla, nunca con ids). */
+  httpRequest(e: {
+    readonly method: string;
+    readonly route: string;
+    readonly status: number;
+    readonly durationMs: number;
+  }): void;
   /** Fracción del tráfico reciente cubierto por el dataset. */
   coverageMeasured(e: { readonly suite: string; readonly rate: number }): void;
   robustnessMeasured(e: {
@@ -53,4 +60,5 @@ export const noopMetrics: EvalMetrics = {
   experimentFinished: () => undefined,
   robustnessMeasured: () => undefined,
   coverageMeasured: () => undefined,
+  httpRequest: () => undefined,
 };

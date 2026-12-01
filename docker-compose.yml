@@ -2,6 +2,7 @@
 #
 #   docker compose up -d --build
 #   Dashboard: http://localhost:7500 · Jaeger: http://localhost:16686 · Prometheus: http://localhost:9090
+#   Grafana: http://localhost:7530
 #
 # Sin ANTHROPIC_API_KEY corre en modo offline (agente y juez deterministas). Con ella → modo live.
 # Datos operativos en PostgreSQL (STORAGE=postgres). Si venías de archivos: `… cli.js storage import`.
@@ -80,8 +81,26 @@ services:
     volumes:
       - ./ops/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./ops/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ./ops/prometheus/slo.yml:/etc/prometheus/slo.yml:ro
     ports:
       - '127.0.0.1:9090:9090'
+
+  # Dashboard aprovisionado desde el repo (lectura anónima en local; admin con GRAFANA_PASSWORD).
+  grafana:
+    image: grafana/grafana:12.2.1
+    depends_on:
+      prometheus: { condition: service_started }
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: 'true'
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin-dev}
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/agent-evals.json
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+    volumes:
+      - ./ops/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./ops/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - '127.0.0.1:7530:3000'
 
 volumes:
   evals-data:

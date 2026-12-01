@@ -1,3 +1,4 @@
+import type { EvalMetrics } from '../application/ports/metrics.js';
 import type { RunMode } from '../domain/run/eval-run.js';
 import type { CalibrateJudge } from '../application/use-cases/calibrate-judge.js';
 import type { MonitorProduction } from '../application/use-cases/monitor-production.js';
@@ -8,6 +9,7 @@ import type { QueryRuns } from '../application/use-cases/query-runs.js';
 import type { ReviewProduction } from '../application/use-cases/review-production.js';
 import type { AccessControl, AuditTrail } from '../application/use-cases/access-control.js';
 import type { DatasetCoverage } from '../application/use-cases/dataset-coverage.js';
+import type { Readiness } from '../application/use-cases/readiness.js';
 import type { StorageAdmin } from '../application/use-cases/storage-admin.js';
 import type { RunRobustness } from '../application/use-cases/run-robustness.js';
 import type { RunExperiment } from '../application/use-cases/run-experiment.js';
@@ -30,6 +32,9 @@ export interface AppServices {
   readonly audit: AuditTrail;
   readonly storage: StorageAdmin;
   readonly coverage: DatasetCoverage;
+  readonly readiness: Readiness;
+  /** Métricas para la capa de entrega (HTTP). */
+  readonly metrics: EvalMetrics;
   /** URL de la UI de trazas (Jaeger) para un traceId, si está configurada. */
   readonly traceUrl?: (traceId: string) => string;
 }

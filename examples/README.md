@@ -23,6 +23,7 @@ Para `pnpm demo:traffic` basta una clave con rol `ingest`. En los `.http`, reemp
 | 9 · Seguridad                  | [`09-seguridad/`](09-seguridad) · `agent-evals keys create`                                                       | Claves con roles, 401/403/429, identidad del revisor, auditoría encadenada, revocación |
 | 10 · PostgreSQL                | [`10-postgres/`](10-postgres) · `agent-evals storage status\|import`                                              | Migración desde archivos, auditoría concurrente íntegra, consultas SQL                 |
 | 11 · Cobertura                 | [`11-cobertura/`](11-cobertura) · `agent-evals coverage support-agent`                                            | Tráfico nuevo → temas sin casos → candidatos → aceptar con ediciones                   |
+| 12 · Operación                 | [`12-operacion/`](12-operacion) · Grafana :7530 · `ops/load/ingest.js`                                            | Readiness, correlación, k6 + SLOs, caída de la base de datos, Kubernetes               |
 
 ## 03-monitoreo
 
@@ -77,3 +78,8 @@ curl -X POST localhost:7500/api/production/samples -H 'content-type: application
 
 - `demo.sh [--accept]`: cobertura antes y después de tráfico nuevo, temas sin casos y candidatos. Con `--accept` acepta el primero (modifica `evals/datasets`).
 - `trafico-nuevo.jsonl`: consultas fuera del dataset (envíos, facturas, pagos, una dosis pediátrica). Se envían con `pnpm demo:traffic --healthy 0 --degraded 0 --extra examples/11-cobertura/trafico-nuevo.jsonl` (requiere `API_KEY` con rol `ingest`).
+
+## 12-operacion
+
+- `demo.sh [--outage]`: liveness y readiness, `X-Request-Id` en la respuesta y en el log, prueba de carga con k6 (SLOs), SLIs en Prometheus y manifiestos de Kubernetes. Con `--outage` detiene Postgres: `/readyz` pasa a 503, `/healthz` sigue en 200, y luego se recupera.
+- Archivos relacionados (fuera de `examples/`): `ops/load/ingest.js` (k6), `ops/prometheus/slo.yml`, `ops/grafana/` (dashboard aprovisionado), `deploy/k8s/` (kustomize) y `.github/workflows/release.yml`.

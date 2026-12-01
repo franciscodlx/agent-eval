@@ -6,6 +6,7 @@ import type { Logger } from '../../application/ports/system.js';
 import { DomainError, NotFoundError } from '../../domain/shared/errors.js';
 import { permissionsOf } from '../../domain/security/access.js';
 import type { AppServices } from '../app-services.js';
+import { observability } from './observability.js';
 import { audit, authenticate, guard, principalOf, rateLimit, type AuthOptions } from './security.js';
 
 const StartRunBody = z
@@ -121,6 +122,7 @@ export function createHttpApp(app: AppServices, options: HttpOptions): express.E
   const server = express();
   server.disable('x-powered-by');
   server.use(helmet());
+  server.use(observability(options.logger, app.metrics));
   server.use(express.json({ limit: '1mb' }));
 
   const auth: AuthOptions = options.auth ?? { mode: 'off', metricsPublic: true };
@@ -129,8 +131,15 @@ export function createHttpApp(app: AppServices, options: HttpOptions): express.E
   const read = can('read');
 
   // Públicos: sondas de salud y la configuración que el dashboard necesita antes de iniciar sesión.
+  // Liveness: el proceso responde. No toca dependencias (un reinicio no arregla la base de datos).
   server.get('/healthz', (_req, res) => {
     res.json({ status: 'ok', mode: app.mode });
+  });
+
+  // Readiness: ¿puede atender tráfico? 503 si una dependencia falla o si la instancia está drenando.
+  server.get('/readyz', async (_req, res) => {
+    const report = await app.readiness.report();
+    res.status(report.ready ? 200 : 503).json(report);
   });
 
   server.get('/api/config', (_req, res) => {

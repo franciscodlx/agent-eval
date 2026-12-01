@@ -8,6 +8,8 @@ import type { EvalMetrics } from '../../application/ports/metrics.js';
 import type { HealthStatus } from '../../domain/production/drift.js';
 
 const SCORE_BUCKETS = [0.1, 0.25, 0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 0.95, 1];
+/** Buckets recomendados por las convenciones semánticas de OTel para duración HTTP (segundos). */
+const HTTP_BUCKETS_S = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10];
 const TOOL_CALL_BUCKETS = [0, 1, 2, 3, 4, 5, 6, 8, 10, 15, 20];
 const LATENCY_BUCKETS_MS = [100, 250, 500, 1_000, 2_500, 5_000, 10_000, 20_000, 45_000, 90_000];
 const HEALTH_VALUE: Record<HealthStatus, number> = { ok: 0, alert: 1, insufficient_data: -1 };
@@ -40,6 +42,7 @@ export function setupMetrics(config: { serviceName: string; serviceVersion: stri
       histogram('agent_evals.online.score', SCORE_BUCKETS),
       histogram('agent_evals.case.duration', LATENCY_BUCKETS_MS),
       histogram('agent_evals.case.tool_calls', TOOL_CALL_BUCKETS),
+      histogram('http.server.request.duration', HTTP_BUCKETS_S),
     ],
   });
   return {
@@ -61,6 +64,7 @@ export class OtelEvalMetrics implements EvalMetrics {
   private readonly onlineSamples;
   private readonly onlineScore;
   private readonly reviews;
+  private readonly httpDuration;
   private readonly experiments;
   private readonly lastPassRate = new Map<string, { suite: string; mode: string; value: number }>();
   private readonly health = new Map<string, number>();
@@ -90,6 +94,11 @@ export class OtelEvalMetrics implements EvalMetrics {
     });
     this.onlineScore = meter.createHistogram('agent_evals.online.score', {
       description: 'Score [0,1] por scorer en tráfico de producción',
+    });
+    // Nombre y atributos de las convenciones semánticas HTTP de OTel: los dashboards estándar funcionan.
+    this.httpDuration = meter.createHistogram('http.server.request.duration', {
+      description: 'Duración de las peticiones HTTP atendidas',
+      unit: 's',
     });
     this.reviews = meter.createCounter('agent_evals.review.verdicts', {
       description: 'Etiquetas humanas por motivo de revisión y acuerdo con el veredicto automático',
@@ -172,5 +181,13 @@ export class OtelEvalMetrics implements EvalMetrics {
 
   coverageMeasured(e: Parameters<EvalMetrics['coverageMeasured']>[0]): void {
     this.coverage.set(e.suite, e.rate);
+  }
+
+  httpRequest(e: Parameters<EvalMetrics['httpRequest']>[0]): void {
+    this.httpDuration.record(e.durationMs / 1000, {
+      'http.request.method': e.method,
+      'http.route': e.route,
+      'http.response.status_code': e.status,
+    });
   }
 }

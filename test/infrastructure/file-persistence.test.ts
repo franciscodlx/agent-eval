@@ -102,6 +102,27 @@ describe('FileSuiteRepository', () => {
   });
 });
 
+describe('artefactos versionados de solo lectura (Kubernetes)', () => {
+  it('escribir dataset o baseline en un FS de solo lectura es un error de dominio claro', async () => {
+    const { chmod } = await import('node:fs/promises');
+    const dir = await tmp();
+    await cp('evals', dir, { recursive: true });
+    const repo = new FileSuiteRepository(join(dir, 'suites'));
+    const suite = await repo.get('support-agent');
+    await chmod(join(dir, 'datasets', 'support-agent.jsonl'), 0o444);
+    await expect(repo.appendCase(suite, { id: 'ro', input: 'hola' })).rejects.toMatchObject({
+      code: 'read_only_artifacts',
+      message: expect.stringMatching(/El dataset es de solo lectura/) as unknown,
+    });
+    const baselines = join(dir, 'baselines');
+    await chmod(baselines, 0o555);
+    await expect(
+      new FileBaselineStore(baselines).save(completedRun('r', [caseResult('a', true)])),
+    ).rejects.toMatchObject({ code: 'read_only_artifacts' });
+    await chmod(baselines, 0o755);
+  });
+});
+
 describe('repositorios JSON', () => {
   it('guarda, busca y lista corridas por fecha descendente y suite', async () => {
     const repo = new FileRunRepository(await tmp());

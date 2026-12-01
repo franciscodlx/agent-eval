@@ -6,6 +6,7 @@ Plataforma para **medir agentes de IA antes y después de producción**:
 - **Scorers deterministas + LLM-as-judge** (Claude con salida estructurada validada por Zod).
 - **Trazas con OpenTelemetry**: cada caso es una traza (`eval.case → agent.invoke → anthropic.messages.create / tool.* → eval.judge`) exportada por OTLP a Jaeger (o a cualquier backend OTLP).
 - **Gates de regresión que bloquean el CI**: pass rate, caída de score por scorer, casos que antes pasaban, latencia p95 y costo, comparados contra un baseline versionado en el repo.
+- **Lista para operar**: readiness vs liveness con drenaje en el apagado, logs de acceso con `X-Request-Id`, métricas HTTP con convenciones de OTel, SLOs con alertas por consumo del presupuesto de error, dashboard de Grafana aprovisionado, prueba de carga con k6, manifiestos de Kubernetes y release con SBOM y escaneo de vulnerabilidades.
 - **Cobertura del dataset**: qué parte del tráfico real se parece a algún caso, qué temas de producción no tienen casos, qué herramientas nunca se prueban, y casos candidatos que una persona acepta (editándolos) o rechaza.
 - **Almacenamiento en PostgreSQL** (o archivos JSON, sin dependencias): migraciones versionadas, tests de contrato que obligan a los tres adaptadores a comportarse igual, auditoría con candado transaccional e importación desde archivos.
 - **Seguridad y multiusuario**: claves de API con roles de mínimo privilegio (solo se guarda el hash), la identidad del revisor sale de la clave, auditoría encadenada por hashes que detecta manipulación, límite de tasa en la ingesta y un dashboard con inicio de sesión.
@@ -263,6 +264,31 @@ Con las etiquetas se calcula:
 - **Exportar a calibración**: cada muestra revisada se agrega a `evals/calibration/*.jsonl` como `rev-<sampleId>` (idempotente). Así los desacuerdos reales de producción entran a la meta-evaluación del juez (`calibrate`). Commitea ese diff como cualquier cambio de dataset.
 
 Una etiqueta se puede corregir; la corrección conserva el motivo original, para no sacar una auditoría de la estimación. El contador `agent_evals_review_verdicts_total` lo emite el servidor (dashboard/API); las etiquetas hechas con la CLI se guardan igual y cuentan en `review stats`, pero no en ese contador. La API no tiene autenticación: `reviewer` es declarativo (en producción, ponla detrás de tu SSO). Ejemplos: [`examples/04-revision-humana/`](examples/04-revision-humana).
+
+## Operación
+
+| Pieza                                                                                                                 | Dónde                           |
+| --------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| Liveness `GET /healthz` (el proceso responde) · Readiness `GET /readyz` (base de datos y suites; 503 al drenar)       | públicos, para las probes       |
+| Log de acceso JSON con `requestId` (respeta `X-Request-Id` válido), ruta como plantilla, estado, duración y principal | stdout (pino)                   |
+| `http_server_request_duration` (segundos) con `http.request.method`, `http.route` y `http.response.status_code`       | `/metrics`                      |
+| SLOs de la ingesta (99.5% sin 5xx · 99% < 250 ms) y alertas multi-ventana por consumo del presupuesto                 | `ops/prometheus/slo.yml`        |
+| Dashboard «Agent Evals» (calidad + API + SLO), aprovisionado desde el repo                                            | Grafana http://localhost:7530   |
+| Prueba de carga: sostenido bajo el límite + ráfaga sobre el límite, con umbrales = SLO                                | `ops/load/ingest.js` (k6)       |
+| Kubernetes: probes, contexto de seguridad restringido, sistema de archivos de solo lectura, HPA, PDB y NetworkPolicy  | `deploy/k8s/` (kustomize)       |
+| Release: imagen multi-arquitectura en GHCR, SBOM, procedencia y Trivy (bloquea con CRITICAL/HIGH)                     | `.github/workflows/release.yml` |
+
+- **Apagado ordenado**: al recibir SIGTERM, `/readyz` pasa a 503, se espera `SHUTDOWN_DRAIN_MS` para que el balanceador drene, se cierra el servidor (termina lo que está en curso) y se vacían trazas, métricas y el pool de la base de datos. Timeouts contra clientes lentos: cabeceras 15 s, petición 60 s, keep-alive 65 s (por encima del típico de un balanceador).
+- **Cardinalidad**: la ruta va como plantilla (`/api/runs/:id`). Las peticiones rechazadas antes de una ruta se agrupan como `unauthenticated` o `unmatched`. Un atacante no puede crear series nuevas con URLs inventadas.
+- **Artefactos versionados en solo lectura**: en Kubernetes la imagen se monta de solo lectura. Promover un baseline o aceptar un candidato desde la API responde 409 `read_only_artifacts` ("haz el cambio por PR") en vez de un 500.
+- **Resultado de la prueba de carga** (local): sostenido 15 req/s con p95 de 6.5 ms y 0 errores; ráfaga de 60 req/s con 361 respuestas 429 (todas con `Retry-After`), lo aceptado con p95 de 4.4 ms y 0 errores 5xx.
+
+```bash
+KEY=$(docker compose exec -T evals node dist/src/main/cli.js keys create --name k6 --roles ingest | tail -1)
+docker run --rm --network agent-evals_default -v "$PWD/ops/load:/scripts:ro" grafana/k6:0.57.0 run \
+  -e BASE=http://evals:7500 -e API_KEY="$KEY" /scripts/ingest.js
+kubectl kustomize deploy/k8s            # manifiestos (validados con kubeconform)
+```
 
 ## Almacenamiento
 

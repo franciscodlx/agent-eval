@@ -16,7 +16,8 @@ const layerRule = (/** @type {string[]} */ forbidden, /** @type {string} */ mess
 });
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'coverage/**', 'node_modules/**', '.data/**', 'public/**'] },
+  // ops/load: scripts de k6 (otro runtime, con sus propios globales).
+  { ignores: ['dist/**', 'coverage/**', 'node_modules/**', '.data/**', 'public/**', 'ops/load/**'] },
 
   eslint.configs.recommended,
   ...tseslint.configs.strictTypeChecked,

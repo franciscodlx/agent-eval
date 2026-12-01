@@ -7,6 +7,7 @@ import type { CalibrationExample } from '../../../domain/calibration/calibration
 import { createDataset, type Dataset, type EvalCase } from '../../../domain/dataset/eval-case.js';
 import { DomainError, NotFoundError } from '../../../domain/shared/errors.js';
 import type { SuiteDefinition } from '../../../domain/suite/suite.js';
+import { versionedWrite } from './json-files.js';
 import { CalibrationExampleSchema, EvalCaseSchema, SuiteSchema } from './suite-schema.js';
 
 const SUITE_SUFFIX = '.suite.yaml';
@@ -62,7 +63,8 @@ export class FileSuiteRepository implements SuiteRepository {
     if (dataset.cases.some((c) => c.id === evalCase.id)) {
       throw new DomainError(`El caso '${evalCase.id}' ya existe`, 'duplicate_case');
     }
-    await appendFile(this.datasetPath(suite), `${JSON.stringify(EvalCaseSchema.parse(evalCase))}\n`, 'utf8');
+    const line = `${JSON.stringify(EvalCaseSchema.parse(evalCase))}\n`;
+    await versionedWrite('El dataset', () => appendFile(this.datasetPath(suite), line, 'utf8'));
   }
 
   async appendCalibration(suite: SuiteDefinition, examples: readonly CalibrationExample[]): Promise<void> {
@@ -72,7 +74,8 @@ export class FileSuiteRepository implements SuiteRepository {
     if (clash) throw new DomainError(`El ejemplo '${clash.id}' ya existe`, 'duplicate_example');
     const lines = examples.map((e) => JSON.stringify(CalibrationExampleSchema.parse(e))).join('\n');
     // loadCalibration ya validó que la suite declara `calibration`.
-    await appendFile(this.calibrationPath(suite, suite.calibration?.dataset ?? ''), `${lines}\n`, 'utf8');
+    const path = this.calibrationPath(suite, suite.calibration?.dataset ?? '');
+    await versionedWrite('El set de calibración', () => appendFile(path, `${lines}\n`, 'utf8'));
   }
 
   private calibrationPath(suite: SuiteDefinition, dataset: string): string {

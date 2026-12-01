@@ -1,0 +1,79 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-evals
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    # Nunca bajar de la capacidad declarada durante un despliegue.
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: api
+    spec:
+      serviceAccountName: agent-evals
+      automountServiceAccountToken: false
+      # Drenaje (SHUTDOWN_DRAIN_MS=10 s) + cierre de trazas, métricas y pool de la base de datos.
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000 # usuario `node` de la imagen
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/component: api
+      containers:
+        - name: api
+          image: agent-evals
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: 7500, protocol: TCP }
+          envFrom:
+            - configMapRef: { name: agent-evals-config }
+            - secretRef: { name: agent-evals-secrets }
+          # Las migraciones corren al arrancar (con candado: varias réplicas a la vez no chocan).
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          # 503 si la base de datos no responde o si la instancia está drenando.
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          resources:
+            # Sin límite de CPU a propósito: evita el throttling (latencia) del límite CFS; la memoria sí.
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            # Directorio de datos de archivos: vacío con STORAGE=postgres, pero la readiness y
+            # `storage import` lo esperan escribible.
+            - { name: data, mountPath: /app/.data }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+        - name: data
+          emptyDir: { sizeLimit: 128Mi }

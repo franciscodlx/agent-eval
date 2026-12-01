@@ -91,6 +91,8 @@ export interface Database {
   readonly pool: pg.Pool;
   /** Versión de esquema aplicada. */
   schemaVersion(): Promise<number>;
+  /** `SELECT 1`: la base responde (readiness). */
+  ping(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -126,6 +128,9 @@ export async function openDatabase(
         'SELECT max(version) AS v FROM schema_migrations',
       );
       return rows[0]?.v ?? 0;
+    },
+    ping: async () => {
+      await pool.query('SELECT 1');
     },
     close: () => pool.end(),
   };

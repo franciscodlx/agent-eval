@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-evals-config
+data:
+  PORT: '7500'
+  NODE_ENV: production
+  STORAGE: postgres
+  AUTH_MODE: api_key
+  # Prometheus del clúster scrapea con una clave de rol viewer (no se expone /metrics sin clave).
+  METRICS_PUBLIC: 'false'
+  OTEL_SERVICE_NAME: agent-evals
+  OTEL_CONTENT_MODE: metadata_only
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.observability:4318
+  # Debe ser menor que terminationGracePeriodSeconds (deployment.yaml) menos el cierre.
+  SHUTDOWN_DRAIN_MS: '10000'
+  INGEST_RATE_PER_SEC: '20'
+  INGEST_BURST: '40'
+  LOG_LEVEL: info

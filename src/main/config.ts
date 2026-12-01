@@ -40,6 +40,8 @@ const EnvSchema = z.object({
   INGEST_RATE_PER_SEC: z.coerce.number().positive().default(20),
   INGEST_BURST: z.coerce.number().int().positive().default(40),
   NODE_ENV: z.string().optional(),
+  /** Espera entre declararse no-lista (readiness 503) y cerrar el servidor, para que el balanceador drene. */
+  SHUTDOWN_DRAIN_MS: z.coerce.number().int().min(0).max(60_000).default(0),
 
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error', 'silent']).default('info'),
   LOG_PRETTY: bool.default(false),

@@ -54,7 +54,8 @@ ExperimentRepository, ApiKeyStore, AuditLog). El composition root elige el backe
   test             → memoria
 StorageAdmin.importFromFiles(): archivos → PostgreSQL (upsert idempotente; auditoría copiada con su cadena)
 
-Petición HTTP → authenticate (Bearer → AccessControl.authenticate: hash + comparación en tiempo constante)
+Petición HTTP → observability (X-Request-Id, log de acceso, http.server.request.duration por ruta plantilla)
+  → authenticate (Bearer → AccessControl.authenticate: hash + comparación en tiempo constante)
   → guard(permiso) (403 auditado) → caso de uso → audit(acción) → AuditTrail → AuditLog (JSONL encadenado)
 
 RunRobustness.start({kinds})           ← pruebas metamórficas
@@ -89,6 +90,7 @@ CalibrateJudge.execute(suite)          ← meta-evaluación del juez
 - **Gates honestos.** Lo que no se puede medir (sin baseline, base 0, modos distintos) queda `skipped`, nunca `pass`. Offline y live jamás se comparan.
 - **Baseline en git y protegido.** Cambiar la referencia es un diff revisable; el CI no necesita base de datos. Promover una corrida que no pasa los gates exige `force` (ADR 0003).
 - **Trazas + métricas.** Las trazas (OTLP → Jaeger) explican un caso; las métricas (OTel → `/metrics` → Prometheus) muestran tendencias y alimentan alertas. Las métricas no llevan ids de caso, de corrida ni de traza, para no disparar la cardinalidad (ADR 0004).
+- **Operable**: liveness ≠ readiness, drenaje en el apagado, SLOs con alertas por consumo del presupuesto, prueba de carga con umbrales = SLO y despliegue de referencia endurecido (ADR 0013).
 - **Dataset que sigue al tráfico real.** La cobertura se mide sin LLM (similitud de términos con entidades normalizadas); los huecos se convierten en candidatos que una persona decide (ADR 0012).
 - **Puertos con contrato verificado.** Memoria, archivos y PostgreSQL pasan la misma batería de tests; cambiar de backend es configuración, no código (ADR 0011).
 - **Seguridad por defecto.** Claves con roles de mínimo privilegio, identidad tomada de la clave, auditoría encadenada y límite de tasa en la ingesta. RBAC y cadena son dominio puro; la criptografía es un puerto (ADR 0010).

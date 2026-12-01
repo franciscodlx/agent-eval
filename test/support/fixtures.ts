@@ -15,6 +15,7 @@ import { RunRobustness } from '../../src/application/use-cases/run-robustness.js
 import { AccessControl, AuditTrail } from '../../src/application/use-cases/access-control.js';
 import { StorageAdmin, type DataStores } from '../../src/application/use-cases/storage-admin.js';
 import { DatasetCoverage } from '../../src/application/use-cases/dataset-coverage.js';
+import { Readiness, type DependencyCheck } from '../../src/application/use-cases/readiness.js';
 import { RuleBasedDrafter } from '../../src/infrastructure/coverage/drafters.js';
 import { RunSuite } from '../../src/application/use-cases/run-suite.js';
 import type { AgentOutput } from '../../src/domain/agent/agent-output.js';
@@ -129,6 +130,9 @@ export class RecordingMetrics implements EvalMetrics {
   coverageMeasured(data: Parameters<EvalMetrics['coverageMeasured']>[0]): void {
     this.events.push({ type: 'coverageMeasured', data });
   }
+  httpRequest(data: Parameters<EvalMetrics['httpRequest']>[0]): void {
+    this.events.push({ type: 'httpRequest', data });
+  }
 }
 
 export const demoSuite: SuiteDefinition = {
@@ -172,6 +176,7 @@ export function buildTestApp(
     /** Origen para probar `storage import`. */
     importSource?: DataStores;
     drafter?: CaseDrafter;
+    readinessChecks?: DependencyCheck[];
   } = {},
 ) {
   const agent =
@@ -229,6 +234,8 @@ export function buildTestApp(
     review: new ReviewProduction(suites, samples, clock, metrics),
     access: new AccessControl(keys, nodeCrypto, clock),
     audit: new AuditTrail(auditLog, nodeCrypto),
+    readiness: new Readiness(opts.readinessChecks ?? [{ name: 'memoria', check: () => Promise.resolve() }]),
+    metrics,
     coverage: new DatasetCoverage(
       suites,
       samples,
