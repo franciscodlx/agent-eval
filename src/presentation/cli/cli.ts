@@ -7,6 +7,7 @@ import { formatCalibration, renderCalibrationMarkdown } from '../reporters/calib
 import { formatCaseLine, formatSummary } from '../reporters/console.js';
 import { renderJUnit } from '../reporters/junit.js';
 import { renderMarkdown } from '../reporters/markdown.js';
+import { formatExperiment, renderExperimentMarkdown } from '../reporters/experiment.js';
 import { formatHealth } from '../reporters/monitoring.js';
 import { formatQueue, formatReviewStats } from '../reporters/review.js';
 
@@ -38,6 +39,9 @@ Uso:
   agent-evals review label <sampleId> pass|fail --reviewer <nombre> [--note <texto>]
   agent-evals review stats <suite>     Acuerdo humano/automático y fugas (exit 1 si supera maxEscapeRate)
   agent-evals review export <suite>    Agrega lo revisado al set de calibración del juez
+  agent-evals experiment <suite> --a <variante> --b <variante> [--trials n] [--tags a,b] [--pairwise]
+      [--report-md <ruta>] [--json <ruta>]   A/B pareado (exit 1 si B es significativamente peor)
+  agent-evals experiment --runs <runIdA> <runIdB> [--pairwise]   Compara dos corridas existentes
   agent-evals compare <runId>          Compara una corrida con el baseline
   agent-evals baseline <runId> [--force]  Promueve una corrida a baseline (--force si no pasa los gates)
   agent-evals list [--suite <s>]       Corridas recientes
@@ -65,6 +69,8 @@ export async function runCli(argv: readonly string[], app: AppServices, io: CliI
       }
       case 'review':
         return await reviewCommand(rest, app, io);
+      case 'experiment':
+        return await experimentCommand(rest, app, io);
       case 'compare': {
         const runId = rest[0];
         if (!runId) return usage(io, 'Falta <runId>');
@@ -247,4 +253,51 @@ async function reviewCommand(args: readonly string[], app: AppServices, io: CliI
     default:
       return usage(io, `Acción de review desconocida: ${action ?? ''}`);
   }
+}
+
+async function experimentCommand(args: readonly string[], app: AppServices, io: CliIO): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    options: {
+      a: { type: 'string' },
+      b: { type: 'string' },
+      runs: { type: 'boolean', default: false },
+      trials: { type: 'string' },
+      tags: { type: 'string' },
+      pairwise: { type: 'boolean', default: false },
+      'report-md': { type: 'string' },
+      json: { type: 'string' },
+    },
+  });
+
+  let experiment;
+  if (values.runs) {
+    const [runA, runB] = positionals;
+    if (!runA || !runB) return usage(io, 'Uso: experiment --runs <runIdA> <runIdB>');
+    experiment = await app.experiments.fromRuns(runA, runB, { pairwise: values.pairwise });
+  } else {
+    const suite = positionals[0];
+    if (!suite) return usage(io, 'Falta <suite>');
+    if (values.a === undefined && values.b === undefined) {
+      return usage(io, 'Indica al menos --a o --b (sin ambas sería una prueba A/A)');
+    }
+    const trials = values.trials === undefined ? undefined : Number(values.trials);
+    if (trials !== undefined && !Number.isInteger(trials)) return usage(io, '--trials debe ser un entero');
+    io.out(`▶ Experimento en '${suite}' (${app.mode}): A=${values.a ?? 'suite'} vs B=${values.b ?? 'suite'}`);
+    experiment = await app.experiments.execute({
+      suite,
+      a: values.a === undefined ? {} : { variant: values.a },
+      b: values.b === undefined ? {} : { variant: values.b },
+      ...(trials !== undefined && { trials }),
+      ...(values.tags && { tags: values.tags.split(',').map((t) => t.trim()) }),
+      pairwise: values.pairwise,
+    });
+  }
+
+  io.out(formatExperiment(experiment));
+  if (values['report-md']) await writeOut(values['report-md'], renderExperimentMarkdown(experiment));
+  if (values.json) await writeOut(values.json, `${JSON.stringify(experiment, null, 2)}\n`);
+  if (experiment.status === 'failed') return ExitCode.error;
+  return experiment.analysis?.verdict === 'b_worse' ? ExitCode.regression : ExitCode.ok;
 }

@@ -1,6 +1,6 @@
 import { join, resolve } from 'node:path';
 import { trace } from '@opentelemetry/api';
-import type { Judge } from '../application/ports/judge.js';
+import type { Judge, PairwiseJudge } from '../application/ports/judge.js';
 import type { Logger } from '../application/ports/system.js';
 import { ScorerFactory } from '../application/scoring/scorer-factory.js';
 import { CalibrateJudge } from '../application/use-cases/calibrate-judge.js';
@@ -10,12 +10,15 @@ import { ProductionSamples } from '../application/use-cases/production-samples.j
 import { PromoteBaseline } from '../application/use-cases/promote-baseline.js';
 import { QueryRuns } from '../application/use-cases/query-runs.js';
 import { ReviewProduction } from '../application/use-cases/review-production.js';
+import { RunExperiment } from '../application/use-cases/run-experiment.js';
 import { RunSuite } from '../application/use-cases/run-suite.js';
 import { DefaultAgentResolver } from '../infrastructure/agents/agent-resolver.js';
 import { ClaudeJudge } from '../infrastructure/judges/claude-judge.js';
 import { HeuristicJudge } from '../infrastructure/judges/heuristic-judge.js';
+import { ClaudePairwiseJudge, HeuristicPairwiseJudge } from '../infrastructure/judges/pairwise-judges.js';
 import { createAnthropicClient } from '../infrastructure/llm/anthropic-client.js';
 import { FileBaselineStore } from '../infrastructure/persistence/file/file-baseline-store.js';
+import { FileExperimentRepository } from '../infrastructure/persistence/file/file-experiment-repository.js';
 import { FileRunRepository } from '../infrastructure/persistence/file/file-run-repository.js';
 import { FileSampleRepository } from '../infrastructure/persistence/file/file-sample-repository.js';
 import { FileSuiteRepository } from '../infrastructure/persistence/file/file-suite-repository.js';
@@ -53,6 +56,9 @@ export function buildContainer(config: Config, logger: Logger): Container {
   const judge: Judge = client
     ? new ClaudeJudge(client, config.JUDGE_MODEL, config.JUDGE_EFFORT)
     : new HeuristicJudge();
+  const pairwiseJudge: PairwiseJudge = client
+    ? new ClaudePairwiseJudge(client, config.JUDGE_MODEL, config.JUDGE_EFFORT)
+    : new HeuristicPairwiseJudge();
 
   const suites = new FileSuiteRepository(resolve(config.SUITES_DIR));
   const runs = new FileRunRepository(resolve(join(config.DATA_DIR, 'runs')));
@@ -68,24 +74,26 @@ export function buildContainer(config: Config, logger: Logger): Container {
   });
 
   const compare = new CompareWithBaseline(runs, baselines, suites);
+  const experiments = new FileExperimentRepository(resolve(join(config.DATA_DIR, 'experiments')));
+  const runSuite = new RunSuite({
+    suites,
+    runs,
+    agents,
+    scorers,
+    judge,
+    telemetry,
+    clock: systemClock,
+    ids: timestampIds,
+    logger,
+    mode: config.mode,
+    source: detectSource(process.env),
+    caseTimeoutMs: config.CASE_TIMEOUT_MS,
+    metrics: metrics.recorder,
+  });
   const traceUi = config.TRACE_UI_URL?.replace(/\/$/, '');
   const services: AppServices = {
     mode: config.mode,
-    runSuite: new RunSuite({
-      suites,
-      runs,
-      agents,
-      scorers,
-      judge,
-      telemetry,
-      clock: systemClock,
-      ids: timestampIds,
-      logger,
-      mode: config.mode,
-      source: detectSource(process.env),
-      caseTimeoutMs: config.CASE_TIMEOUT_MS,
-      metrics: metrics.recorder,
-    }),
+    runSuite,
     compare,
     promoteBaseline: new PromoteBaseline(runs, baselines, compare),
     queries: new QueryRuns(runs, suites, baselines),
@@ -100,6 +108,19 @@ export function buildContainer(config: Config, logger: Logger): Container {
     ),
     monitor: new MonitorProduction(suites, samples, metrics.recorder),
     review: new ReviewProduction(suites, samples, systemClock, metrics.recorder),
+    experiments: new RunExperiment({
+      suites,
+      runs,
+      experiments,
+      runSuite,
+      pairwiseJudge,
+      telemetry,
+      clock: systemClock,
+      ids: timestampIds,
+      logger,
+      metrics: metrics.recorder,
+      mode: config.mode,
+    }),
     calibrateJudge: new CalibrateJudge({ suites, scorers, judge, telemetry, mode: config.mode }),
     ...(traceUi && { traceUrl: (traceId: string) => `${traceUi}/trace/${traceId}` }),
   };

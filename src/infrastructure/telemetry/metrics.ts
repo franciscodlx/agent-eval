@@ -61,6 +61,7 @@ export class OtelEvalMetrics implements EvalMetrics {
   private readonly onlineSamples;
   private readonly onlineScore;
   private readonly reviews;
+  private readonly experiments;
   private readonly lastPassRate = new Map<string, { suite: string; mode: string; value: number }>();
   private readonly health = new Map<string, number>();
 
@@ -90,6 +91,9 @@ export class OtelEvalMetrics implements EvalMetrics {
     });
     this.reviews = meter.createCounter('agent_evals.review.verdicts', {
       description: 'Etiquetas humanas por motivo de revisión y acuerdo con el veredicto automático',
+    });
+    this.experiments = meter.createCounter('agent_evals.experiments', {
+      description: 'Experimentos A/B completados por veredicto',
     });
     meter
       .createObservableGauge('agent_evals.run.pass_rate', {
@@ -140,5 +144,9 @@ export class OtelEvalMetrics implements EvalMetrics {
       reason: e.reason,
       agreement: e.agrees ? 'agree' : 'disagree',
     });
+  }
+
+  experimentFinished(e: Parameters<EvalMetrics['experimentFinished']>[0]): void {
+    this.experiments.add(1, { suite: e.suite, verdict: e.verdict });
   }
 }

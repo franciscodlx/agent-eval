@@ -11,6 +11,7 @@ Plataforma de evals y observabilidad de agentes (Node 22 + TypeScript estricto, 
 - `pnpm demo:traffic` — simula tráfico de producción sano y luego degradado (dispara el drift).
 - `pnpm evals monitor [<suite>]` — drift en producción (exit 1 = alerta).
 - `pnpm evals review queue|stats|export <suite>` · `review label <sampleId> pass|fail --reviewer <r>` — revisión humana (stats: exit 1 = fugas sobre el máximo).
+- `pnpm evals experiment <suite> --a <v> --b <v> [--pairwise]` · `experiment --runs <idA> <idB>` — A/B pareado (exit 1 = B significativamente peor).
 - `examples/` — archivos de prueba por iteración (`.http`, payloads JSON, `demo.sh`).
 - `pnpm dev` — servidor con recarga.
 
@@ -18,6 +19,7 @@ Plataforma de evals y observabilidad de agentes (Node 22 + TypeScript estricto, 
 
 - Clean Architecture: `domain` puro → `application` (casos de uso + puertos) → `infrastructure` / `presentation` → `main`. ESLint falla si se cruza una frontera.
 - Trayectorias: los casos con herramientas deben declarar `expectedTrajectory` (orden + argumentos clave). Usa `strict` con `steps: []` para "no debe llamar herramientas". En las trazas solo van los nombres de herramientas, nunca los argumentos.
+- Experimentos: la decisión es solo por pass rate (McNemar). Los intervalos de scorers son hallazgos secundarios, no los uses para decidir. El bootstrap lleva semilla fija: no la quites, el reporte debe ser reproducible. El juez por pares se consulta siempre en ambos órdenes.
 - Un scorer nuevo necesita: variante en `ScorerSpec` (dominio), esquema Zod en `suite-schema.ts`, rama en `ScorerFactory` y tests.
 - Un gate que no se puede medir es `skipped`, nunca `pass`. Offline y live no se comparan.
 - Los baselines (`evals/baselines/`) se commitean. Si cambias la suite, el dataset, el prompt o el modelo, regenera el baseline con `--promote` en el mismo PR. Promover una corrida que no pasa los gates exige `--force`/`{force: true}`: no lo uses para "arreglar" un CI rojo.

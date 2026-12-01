@@ -1,0 +1,34 @@
+# Experimentos A/B (iteración 6). REST Client (VS Code) o IntelliJ HTTP Client.
+@base = http://localhost:7500
+@suite = support-agent
+@experimentId = exp_REEMPLAZAR
+
+### 1) A/B: estable vs descuidada, con juez por pares (202 + experimentId)
+POST {{base}}/api/suites/{{suite}}/experiments
+Content-Type: application/json
+
+< ./experiment-sloppy.json
+
+### 2) Prueba A/A (control del método: debe dar "sin diferencia")
+POST {{base}}/api/suites/{{suite}}/experiments
+Content-Type: application/json
+
+< ./experiment-aa.json
+
+### 3) Resultado (status: running → completed)
+GET {{base}}/api/experiments/{{experimentId}}
+
+### 4) Lista
+GET {{base}}/api/experiments?suite={{suite}}
+
+### 5) Comparar dos corridas ya existentes (ids de GET /api/runs)
+POST {{base}}/api/experiments/compare
+Content-Type: application/json
+
+{ "runA": "run_REEMPLAZAR_A", "runB": "run_REEMPLAZAR_B", "pairwise": true }
+
+### 6) Validación: repeticiones fuera de rango → 400
+POST {{base}}/api/suites/{{suite}}/experiments
+Content-Type: application/json
+
+{ "b": { "variant": "sloppy" }, "trials": 0 }

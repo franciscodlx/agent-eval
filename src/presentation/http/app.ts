@@ -47,6 +47,26 @@ const ReviewBody = z
   })
   .strict();
 
+const ExperimentBody = z
+  .object({
+    a: z
+      .object({ variant: z.string().min(1).optional() })
+      .strict()
+      .default({}),
+    b: z
+      .object({ variant: z.string().min(1).optional() })
+      .strict()
+      .default({}),
+    trials: z.number().int().min(1).max(10).optional(),
+    tags: z.array(z.string()).optional(),
+    pairwise: z.boolean().optional(),
+  })
+  .strict();
+
+const CompareRunsBody = z
+  .object({ runA: z.string().min(1), runB: z.string().min(1), pairwise: z.boolean().optional() })
+  .strict();
+
 const QueueReason = z.enum(['auto_fail', 'borderline', 'audit']).optional();
 
 const limitQuery = (q: unknown): number => {
@@ -137,6 +157,42 @@ export function createHttpApp(app: AppServices, options: HttpOptions): express.E
   server.post('/api/production/samples/:id/review', async (req: Request<{ id: string }>, res) => {
     const body = ReviewBody.parse(req.body);
     res.json(await app.review.review({ sampleId: req.params.id, ...body }));
+  });
+
+  server.post('/api/suites/:suite/experiments', async (req: Request<{ suite: string }>, res) => {
+    const body = ExperimentBody.parse(req.body ?? {});
+    const started = await app.experiments.start({
+      suite: req.params.suite,
+      a: body.a,
+      b: body.b,
+      ...(body.trials !== undefined && { trials: body.trials }),
+      ...(body.tags !== undefined && { tags: body.tags }),
+      ...(body.pairwise !== undefined && { pairwise: body.pairwise }),
+    });
+    // Las dos corridas siguen en segundo plano; el cliente consulta GET /api/experiments/:id.
+    started.completion.catch((error: unknown) => {
+      options.logger.error('experimento en segundo plano falló', {
+        experimentId: started.experimentId,
+        error: String(error),
+      });
+    });
+    res.status(202).json({ experimentId: started.experimentId });
+  });
+
+  server.post('/api/experiments/compare', async (req, res) => {
+    const body = CompareRunsBody.parse(req.body);
+    res
+      .status(201)
+      .json(await app.experiments.fromRuns(body.runA, body.runB, { pairwise: body.pairwise === true }));
+  });
+
+  server.get('/api/experiments', async (req, res) => {
+    const suite = optionalString(req.query['suite']);
+    res.json(await app.experiments.list({ ...(suite && { suite }), limit: limitQuery(req.query['limit']) }));
+  });
+
+  server.get('/api/experiments/:id', async (req: Request<{ id: string }>, res) => {
+    res.json(await app.experiments.get(req.params.id));
   });
 
   server.get('/api/runs', async (req, res) => {

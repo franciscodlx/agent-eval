@@ -6,6 +6,7 @@ Plataforma para **medir agentes de IA antes y después de producción**:
 - **Scorers deterministas + LLM-as-judge** (Claude con salida estructurada validada por Zod).
 - **Trazas con OpenTelemetry**: cada caso es una traza (`eval.case → agent.invoke → anthropic.messages.create / tool.* → eval.judge`) exportada por OTLP a Jaeger (o a cualquier backend OTLP).
 - **Gates de regresión que bloquean el CI**: pass rate, caída de score por scorer, casos que antes pasaban, latencia p95 y costo, comparados contra un baseline versionado en el repo.
+- **Experimentos A/B**: ¿la variante B es mejor que A o la diferencia es ruido? Comparación pareada caso a caso, con McNemar exacto, intervalos bootstrap y un juez por pares que neutraliza el sesgo de posición.
 - **Trayectorias**: no solo qué respondió el agente, sino cómo llegó. Orden y argumentos de las herramientas, pasos repetidos y presupuesto de llamadas, con un gate de eficiencia frente al baseline.
 - **Repeticiones (`trials`)**: cada caso se ejecuta N veces; aprueba solo si aprueba en todas (pass^k) y los resultados mixtos se reportan como **flaky**, con su propio gate.
 - **Calibración del juez**: un set etiquetado por humanos mide si el LLM-as-judge coincide con criterio humano (acuerdo, kappa de Cohen, falsos aprobados). Si el juez no es confiable, los gates tampoco.
@@ -37,6 +38,8 @@ pnpm evals run support-agent --promote             # si pasa, se vuelve el nuevo
 pnpm evals run support-agent --tags safety --report-md reports/evals.md --junit reports/junit.xml
 pnpm evals run support-agent --variant flaky --trials 3   # demo: casos flaky → gate flaky_cases
 pnpm evals run support-agent --variant sloppy      # demo: respuestas correctas, procedimiento indebido → trajectory
+pnpm evals experiment support-agent --a stable --b regressed --pairwise   # A/B pareado (exit 1 si B es peor)
+pnpm evals experiment --runs <runIdA> <runIdB>     # compara dos corridas existentes
 pnpm evals calibrate support-agent                 # juez vs etiquetas humanas (exit 1 si no está calibrado)
 pnpm evals monitor support-agent                   # drift en producción (exit 1 si hay alerta; para cron)
 pnpm evals review queue support-agent              # cola de revisión humana (reprobadas → dudosas → auditoría)
@@ -71,6 +74,26 @@ Para que la CLI en el host envíe trazas a Jaeger: `OTEL_EXPORTER_OTLP_ENDPOINT=
 ```yaml
 agent: { type: http, url: http://mi-agente:8080/invoke, timeoutMs: 60000 }
 ```
+
+### Experimentos A/B
+
+Los gates responden "¿empeoró frente al baseline?". Un experimento responde "¿B es mejor que A, o la diferencia es ruido?". Sirve para elegir entre dos prompts o dos modelos. Las dos variantes corren **en paralelo sobre el mismo dataset** y se comparan **por pares**, caso a caso, lo que elimina la variación entre casos fáciles y difíciles.
+
+- **Decisión (pass rate)**: test exacto de **McNemar** sobre los pares discordantes (casos que solo aprueba A frente a casos que solo aprueba B). Resultados posibles: `b_better`, `b_worse`, `no_significant_difference` (α = 0.05) o `insufficient_data` (menos de 5 pares).
+- **Hallazgos secundarios**: diferencia media B − A por scorer, pasos, latencia y costo, con **IC95% bootstrap**. Usa semilla fija, así el mismo par de corridas siempre da el mismo reporte. Con muchos scorers alguno puede parecer significativo por azar, por eso no deciden.
+- **Juez por pares** (`--pairwise`): el juez ve las dos respuestas y elige la mejor. Se le pregunta **en ambos órdenes**: si cambia de opinión al intercambiarlas, el par cuenta como `inconsistent` (sesgo de posición), no como victoria. La tasa de victoria de B usa solo preferencias firmes, con intervalo de Wilson.
+- **Prueba A/A**: `--a stable --b stable` debe dar "sin diferencia". Es la forma de comprobar que el método no inventa diferencias.
+- CLI: `exit 1` si B es significativamente peor, para bloquear en CI un cambio que se propone como mejora. Dashboard: sección «Experimentos A/B», con forest plot de las diferencias y casos discordantes.
+
+Demo offline:
+
+| Experimento                | Resultado                                                                                          |
+| -------------------------- | -------------------------------------------------------------------------------------------------- |
+| `stable` vs `stable` (A/A) | sin diferencia (p = 1)                                                                             |
+| `stable` vs `regressed`    | B peor (p = 0.031); bajan `contains`, `quality` y `trajectory`; el juez por pares prefiere A 5 a 0 |
+| `stable` vs `sloppy`       | B peor (p = 0.0039); `trajectory` baja y los pasos suben, pero el juez por pares empata 17 de 17   |
+
+El último caso es la lección: un juez que solo compara **texto** no ve un procedimiento indebido. Hacen falta las trayectorias.
 
 ### Trayectorias del agente
 
@@ -131,6 +154,7 @@ Las trazas responden "por qué falló este caso"; las métricas y el drift respo
 | `agent_evals_case_attempts_total`   | contador   | suite, mode, result                       |
 | `agent_evals_case_duration` (ms)    | histograma | suite, mode                               |
 | `agent_evals_case_tool_calls`       | histograma | suite, mode (pasos por ejecución)         |
+| `agent_evals_experiments_total`     | contador   | suite, verdict                            |
 | `agent_evals_score`                 | histograma | suite, mode, scorer                       |
 | `agent_evals_cost_total` (USD)      | contador   | suite, mode                               |
 | `agent_evals_run_pass_rate`         | gauge      | suite, mode                               |
@@ -162,24 +186,27 @@ Una etiqueta se puede corregir; la corrección conserva el motivo original, para
 
 ## API
 
-| Método | Ruta                                             | Descripción                                                          |
-| ------ | ------------------------------------------------ | -------------------------------------------------------------------- |
-| GET    | `/healthz`, `/api/config`, `/api/suites`         | Salud, modo y suites                                                 |
-| POST   | `/api/suites/:suite/runs`                        | Lanza una corrida (`{variant, tags, trials}` → 202 + `runId`)        |
-| GET    | `/api/runs[?suite=]`, `/api/runs/:id`            | Corridas                                                             |
-| GET    | `/api/runs/:id/compare`                          | Reporte de regresión vs baseline                                     |
-| POST   | `/api/runs/:id/baseline`                         | Promueve a baseline (`{force}` si no pasa los gates)                 |
-| GET    | `/api/suites/:suite/trends?mode=`                | Pass rate y score por scorer por corrida                             |
-| GET    | `/api/production/health[?suite=]`                | Drift en producción (ok / alert / insufficient_data)                 |
-| GET    | `/metrics`                                       | Métricas OTel en formato Prometheus                                  |
-| POST   | `/api/suites/:suite/calibration`                 | Calibra el juez contra etiquetas humanas                             |
-| POST   | `/api/production/samples`                        | Evalúa una interacción real                                          |
-| GET    | `/api/production/samples`                        | Muestras evaluadas                                                   |
-| POST   | `/api/production/samples/:id/promote`            | Convierte la muestra en caso del dataset                             |
-| GET    | `/api/suites/:suite/review/queue?limit=&reason=` | Cola de revisión priorizada (`reason`: auto_fail, borderline, audit) |
-| POST   | `/api/production/samples/:id/review`             | Etiqueta humana `{verdict: pass\|fail, reviewer, note?}`             |
-| GET    | `/api/suites/:suite/review/stats`                | Acuerdo humano/automático, fugas (auditoría) y gate                  |
-| POST   | `/api/suites/:suite/review/export`               | Agrega lo revisado al set de calibración del juez                    |
+| Método | Ruta                                                | Descripción                                                                              |
+| ------ | --------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| GET    | `/healthz`, `/api/config`, `/api/suites`            | Salud, modo y suites                                                                     |
+| POST   | `/api/suites/:suite/runs`                           | Lanza una corrida (`{variant, tags, trials}` → 202 + `runId`)                            |
+| GET    | `/api/runs[?suite=]`, `/api/runs/:id`               | Corridas                                                                                 |
+| GET    | `/api/runs/:id/compare`                             | Reporte de regresión vs baseline                                                         |
+| POST   | `/api/runs/:id/baseline`                            | Promueve a baseline (`{force}` si no pasa los gates)                                     |
+| GET    | `/api/suites/:suite/trends?mode=`                   | Pass rate y score por scorer por corrida                                                 |
+| GET    | `/api/production/health[?suite=]`                   | Drift en producción (ok / alert / insufficient_data)                                     |
+| GET    | `/metrics`                                          | Métricas OTel en formato Prometheus                                                      |
+| POST   | `/api/suites/:suite/calibration`                    | Calibra el juez contra etiquetas humanas                                                 |
+| POST   | `/api/production/samples`                           | Evalúa una interacción real                                                              |
+| GET    | `/api/production/samples`                           | Muestras evaluadas                                                                       |
+| POST   | `/api/production/samples/:id/promote`               | Convierte la muestra en caso del dataset                                                 |
+| POST   | `/api/suites/:suite/experiments`                    | Lanza un A/B `{a:{variant}, b:{variant}, trials, tags, pairwise}` → 202 + `experimentId` |
+| POST   | `/api/experiments/compare`                          | Compara dos corridas existentes `{runA, runB, pairwise}`                                 |
+| GET    | `/api/experiments[?suite=]`, `/api/experiments/:id` | Experimentos y su análisis                                                               |
+| GET    | `/api/suites/:suite/review/queue?limit=&reason=`    | Cola de revisión priorizada (`reason`: auto_fail, borderline, audit)                     |
+| POST   | `/api/production/samples/:id/review`                | Etiqueta humana `{verdict: pass\|fail, reviewer, note?}`                                 |
+| GET    | `/api/suites/:suite/review/stats`                   | Acuerdo humano/automático, fugas (auditoría) y gate                                      |
+| POST   | `/api/suites/:suite/review/export`                  | Agrega lo revisado al set de calibración del juez                                        |
 
 ## CI/CD
 

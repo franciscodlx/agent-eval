@@ -1,0 +1,6 @@
+{
+  "a": { "variant": "stable" },
+  "b": { "variant": "sloppy" },
+  "trials": 1,
+  "pairwise": true
+}

@@ -1,7 +1,13 @@
 // Dashboard sin frameworks: consume la API REST y construye el DOM con textContent (sin innerHTML
 // con datos), porque inputs y outputs de agentes son contenido no confiable.
 
-const state = { config: { mode: '…', traceUiUrl: null }, runs: [], suites: [], polling: null };
+const state = {
+  config: { mode: '…', traceUiUrl: null },
+  runs: [],
+  suites: [],
+  experiments: [],
+  polling: null,
+};
 
 const api = async (path, init) => {
   const res = await fetch(path, { headers: { 'content-type': 'application/json' }, ...init });
@@ -795,12 +801,250 @@ async function renderReview() {
     );
 }
 
+const DEMO_VARIANTS = ['stable', 'regressed', 'flaky', 'sloppy'];
+const VERDICT = {
+  b_better: ['B es mejor', 'pass'],
+  b_worse: ['B es peor', 'fail'],
+  no_significant_difference: ['sin diferencia significativa', 'skipped'],
+  insufficient_data: ['datos insuficientes', 'warn'],
+};
+
+function setupExperimentForm() {
+  const suiteSelect = document.getElementById('exp-suite');
+  const fillVariants = () => {
+    const suite = state.suites.find((o) => o.suite.name === suiteSelect.value)?.suite;
+    const variants = suite?.agent.type === 'support-demo' ? DEMO_VARIANTS : [];
+    for (const [id, preferred] of [
+      ['exp-a', 'stable'],
+      ['exp-b', 'sloppy'],
+    ]) {
+      const select = document.getElementById(id);
+      select.replaceChildren(
+        h('option', { value: '' }, 'la de la suite'),
+        ...variants.map((v) => h('option', { value: v, selected: v === preferred }, v)),
+      );
+    }
+  };
+  const current = suiteSelect.value;
+  suiteSelect.replaceChildren(
+    ...state.suites.map((o) =>
+      h('option', { value: o.suite.name, selected: o.suite.name === current }, o.suite.name),
+    ),
+  );
+  if (!suiteSelect.dataset.bound) {
+    suiteSelect.dataset.bound = 'true';
+    suiteSelect.addEventListener('change', fillVariants);
+    document.getElementById('exp-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const button = form.querySelector('button[type=submit]');
+      const value = (id) => document.getElementById(id).value;
+      button.disabled = true;
+      try {
+        const { experimentId } = await api(
+          `/api/suites/${encodeURIComponent(value('exp-suite'))}/experiments`,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              a: value('exp-a') ? { variant: value('exp-a') } : {},
+              b: value('exp-b') ? { variant: value('exp-b') } : {},
+              trials: Number(value('exp-trials')) || 1,
+              pairwise: document.getElementById('exp-pairwise').checked,
+            }),
+          },
+        );
+        document.getElementById('exp-status').textContent = `Experimento ${experimentId} en curso…`;
+        await refresh();
+      } catch (error) {
+        document.getElementById('exp-status').textContent = `No se pudo lanzar: ${error.message}`;
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+  if (!current) fillVariants();
+}
+
+function renderExperiments() {
+  const tbody = document.getElementById('experiments');
+  if (state.experiments.length === 0) {
+    tbody.replaceChildren(
+      h(
+        'tr',
+        {},
+        h('td', { colspan: 7, class: 'muted' }, 'Aún no hay experimentos. Lanza uno con el formulario.'),
+      ),
+    );
+    return;
+  }
+  tbody.replaceChildren(
+    ...state.experiments.map((e) => {
+      const an = e.analysis;
+      const [label, cls] = an
+        ? VERDICT[an.verdict]
+        : [e.status === 'failed' ? 'falló' : 'en curso', e.status === 'failed' ? 'fail' : 'warn'];
+      return h(
+        'tr',
+        {},
+        h('td', { class: 'mono' }, e.id),
+        h('td', {}, `${e.a.label} vs ${e.b.label}`),
+        h('td', {}, e.status),
+        h('td', { class: 'num' }, an ? `${pct(an.passRate.a)} → ${pct(an.passRate.b)}` : '—'),
+        h('td', { class: 'num' }, an ? an.passRate.pValue.toFixed(4) : '—'),
+        h('td', {}, badge(label, cls)),
+        h(
+          'td',
+          {},
+          e.status === 'completed'
+            ? h('button', { class: 'button ghost', type: 'button', onclick: () => openExperiment(e) }, 'Ver')
+            : e.error
+              ? h('span', { class: 'fail', title: e.error }, 'error')
+              : null,
+        ),
+      );
+    }),
+  );
+}
+
+/**
+ * Forest plot: cada métrica es una fila con la diferencia B − A y su IC95%, en una escala común
+ * normalizada a la mayor magnitud. Las diferencias significativas se marcan con texto y color.
+ */
+function forestPlot(rows) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const max = Math.max(1e-9, ...rows.flatMap((r) => [Math.abs(r.low), Math.abs(r.high)]));
+  const svg = document.createElementNS(ns, 'svg');
+  const rowH = 22;
+  svg.setAttribute('viewBox', `0 0 100 ${rows.length * rowH}`);
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('class', 'forest');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute(
+    'aria-label',
+    `Diferencias B menos A con intervalo de confianza: ${rows.map((r) => `${r.name} ${r.diff.toFixed(3)}`).join(', ')}`,
+  );
+  const x = (v) => 50 + (v / max) * 45;
+  const el = (tag, attrs) => {
+    const node = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    node.setAttribute('vector-effect', 'non-scaling-stroke');
+    return node;
+  };
+  svg.append(el('line', { x1: 50, x2: 50, y1: 0, y2: rows.length * rowH, class: 'zero' }));
+  rows.forEach((r, i) => {
+    const y = i * rowH + rowH / 2;
+    const cls = r.significant ? `ci ${r.significant}` : 'ci';
+    svg.append(el('line', { x1: x(r.low), x2: x(r.high), y1: y, y2: y, class: cls }));
+    svg.append(el('line', { x1: x(r.diff), x2: x(r.diff), y1: y - 6, y2: y + 6, class: `${cls} point` }));
+  });
+  const legend = h(
+    'ul',
+    { class: 'forest-labels' },
+    ...rows.map((r) =>
+      h(
+        'li',
+        {},
+        h('code', {}, r.name),
+        ` Δ ${r.diff >= 0 ? '+' : ''}${r.diff.toFixed(r.digits)} [${r.low.toFixed(r.digits)}, ${r.high.toFixed(r.digits)}] `,
+        r.significant
+          ? h(
+              'b',
+              { class: r.significant === 'lower' ? 'fail' : 'pass' },
+              r.significant === 'lower' ? '▼ baja' : '▲ sube',
+            )
+          : h('span', { class: 'muted' }, 'n.s.'),
+      ),
+    ),
+  );
+  return h(
+    'figure',
+    { class: 'forest-wrap' },
+    h('div', { class: 'forest-grid' }, legend, svg),
+    h(
+      'figcaption',
+      { class: 'muted' },
+      'Diferencia B − A con IC95% bootstrap; la línea central es 0. Cada fila usa la misma escala relativa.',
+    ),
+  );
+}
+
+function openExperiment(e) {
+  const an = e.analysis;
+  const [label, cls] = VERDICT[an.verdict];
+  const rows = [
+    ...an.scorers.map((s) => ({ name: s.scorer, digits: 3, ...s })),
+    an.toolCalls ? { name: 'pasos', digits: 2, ...an.toolCalls } : null,
+  ].filter(Boolean);
+  document.getElementById('run-dialog-title').textContent = `Experimento ${e.id} · ${e.suite}`;
+  const p = e.pairwise;
+  document.getElementById('run-detail').replaceChildren(
+    h(
+      'p',
+      {},
+      h('b', {}, e.a.label),
+      ` (${e.a.runId}) vs `,
+      h('b', {}, e.b.label),
+      ` (${e.b.runId}) `,
+      badge(label, cls),
+    ),
+    h(
+      'div',
+      { class: 'stats' },
+      ...[
+        ['Casos pareados', String(an.pairs)],
+        ['Pass rate A', pct(an.passRate.a)],
+        ['Pass rate B', pct(an.passRate.b)],
+        ['Solo A aprueba', String(an.passRate.onlyAPassed)],
+        ['Solo B aprueba', String(an.passRate.onlyBPassed)],
+        ['McNemar p', an.passRate.pValue.toFixed(4)],
+      ].map(([k, v]) => h('div', { class: 'stat' }, h('span', { class: 'muted' }, k), h('b', {}, v))),
+    ),
+    h(
+      'ul',
+      {},
+      ...an.findings.map((f) => h('li', {}, f)),
+      ...an.warnings.map((w) => h('li', { class: 'warn' }, `⚠ ${w}`)),
+    ),
+    h('h3', {}, 'Diferencias por métrica'),
+    rows.length > 0 ? forestPlot(rows) : h('p', { class: 'muted' }, 'Sin métricas comparables.'),
+    h('h3', {}, 'Casos discordantes'),
+    an.discordant.length === 0
+      ? h('p', { class: 'muted' }, 'Ninguno: ambas variantes aprueban y reprueban los mismos casos.')
+      : table(
+          ['Caso', 'Solo aprueba en'],
+          an.discordant.map((d) => [
+            h('code', {}, d.caseId),
+            badge(d.passedIn.toUpperCase(), d.passedIn === 'b' ? 'pass' : 'fail'),
+          ]),
+        ),
+    p ? h('h3', {}, `Juez por pares (${p.judgeModel}, ambos órdenes)`) : null,
+    p
+      ? h(
+          'p',
+          {},
+          `B gana ${p.bWins} · A gana ${p.aWins} · empates ${p.ties} · inconsistentes (sesgo de posición) ${p.inconsistent}`,
+          p.bWinRate === null
+            ? ' · sin preferencias firmes'
+            : ` · victoria de B ${pct(p.bWinRate)} (IC95% ${pct(p.interval.low)}–${pct(p.interval.high)})`,
+        )
+      : null,
+  );
+  document.getElementById('run-dialog').showModal();
+}
+
 async function refresh() {
-  [state.suites, state.runs] = await Promise.all([api('/api/suites'), api('/api/runs?limit=50')]);
+  [state.suites, state.runs, state.experiments] = await Promise.all([
+    api('/api/suites'),
+    api('/api/runs?limit=50'),
+    api('/api/experiments?limit=20'),
+  ]);
   renderSuites();
   renderRuns();
+  setupExperimentForm();
+  renderExperiments();
   await Promise.all([renderHealth(), renderReview(), renderSamples()]);
-  const running = state.runs.some((r) => r.status === 'running');
+  const running =
+    state.runs.some((r) => r.status === 'running') || state.experiments.some((e) => e.status === 'running');
   document.getElementById('runs-status').textContent = running ? 'Hay corridas en curso… (actualizando)' : '';
   clearTimeout(state.polling);
   if (running) state.polling = setTimeout(refresh, 2000);

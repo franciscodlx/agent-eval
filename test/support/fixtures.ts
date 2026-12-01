@@ -1,5 +1,5 @@
 import type { AgentUnderTest, AgentResolver } from '../../src/application/ports/agent.js';
-import type { Judge, JudgeRequest, JudgeVerdict } from '../../src/application/ports/judge.js';
+import type { Judge, JudgeRequest, JudgeVerdict, PairwiseJudge } from '../../src/application/ports/judge.js';
 import { ScorerFactory } from '../../src/application/scoring/scorer-factory.js';
 import { CalibrateJudge } from '../../src/application/use-cases/calibrate-judge.js';
 import type { EvalMetrics } from '../../src/application/ports/metrics.js';
@@ -9,6 +9,7 @@ import { ProductionSamples } from '../../src/application/use-cases/production-sa
 import { PromoteBaseline } from '../../src/application/use-cases/promote-baseline.js';
 import { QueryRuns } from '../../src/application/use-cases/query-runs.js';
 import { ReviewProduction } from '../../src/application/use-cases/review-production.js';
+import { RunExperiment } from '../../src/application/use-cases/run-experiment.js';
 import { RunSuite } from '../../src/application/use-cases/run-suite.js';
 import type { AgentOutput } from '../../src/domain/agent/agent-output.js';
 import type { CalibrationExample } from '../../src/domain/calibration/calibration.js';
@@ -18,10 +19,12 @@ import { summarize } from '../../src/domain/run/eval-run.js';
 import type { SuiteDefinition } from '../../src/domain/suite/suite.js';
 import {
   InMemoryBaselineStore,
+  InMemoryExperimentRepository,
   InMemoryRunRepository,
   InMemorySampleRepository,
   InMemorySuiteRepository,
 } from '../../src/infrastructure/persistence/memory/in-memory.js';
+import { HeuristicPairwiseJudge } from '../../src/infrastructure/judges/pairwise-judges.js';
 import { silentLogger } from '../../src/infrastructure/system/logger.js';
 import { RecordingTelemetry } from '../../src/infrastructure/telemetry/recording-telemetry.js';
 import type { AppServices } from '../../src/presentation/app-services.js';
@@ -104,6 +107,9 @@ export class RecordingMetrics implements EvalMetrics {
   sampleReviewed(data: Parameters<EvalMetrics['sampleReviewed']>[0]): void {
     this.events.push({ type: 'sampleReviewed', data });
   }
+  experimentFinished(data: Parameters<EvalMetrics['experimentFinished']>[0]): void {
+    this.events.push({ type: 'experimentFinished', data });
+  }
 }
 
 export const demoSuite: SuiteDefinition = {
@@ -142,6 +148,7 @@ export function buildTestApp(
     judge?: Judge;
     cases?: EvalCase[];
     calibration?: CalibrationExample[];
+    pairwiseJudge?: PairwiseJudge;
   } = {},
 ) {
   const agent =
@@ -169,31 +176,46 @@ export function buildTestApp(
   const clock = { now: () => new Date((tick += 10)) };
 
   const compare = new CompareWithBaseline(runs, baselines, suites);
+  const runSuite = new RunSuite({
+    suites,
+    runs,
+    agents: resolver,
+    scorers,
+    judge,
+    telemetry,
+    clock,
+    ids,
+    logger: silentLogger,
+    mode: 'offline',
+    source: { gitSha: 'abc1234' },
+    caseTimeoutMs: 5_000,
+    metrics,
+  });
+  const experiments = new InMemoryExperimentRepository();
   const services: AppServices = {
     mode: 'offline',
-    runSuite: new RunSuite({
-      suites,
-      runs,
-      agents: resolver,
-      scorers,
-      judge,
-      telemetry,
-      clock,
-      ids,
-      logger: silentLogger,
-      mode: 'offline',
-      source: { gitSha: 'abc1234' },
-      caseTimeoutMs: 5_000,
-      metrics,
-    }),
+    runSuite,
     compare,
     promoteBaseline: new PromoteBaseline(runs, baselines, compare),
     queries: new QueryRuns(runs, suites, baselines),
     samples: new ProductionSamples(suites, samples, scorers, telemetry, clock, ids, metrics),
     monitor: new MonitorProduction(suites, samples, metrics),
     review: new ReviewProduction(suites, samples, clock, metrics),
+    experiments: new RunExperiment({
+      suites,
+      runs,
+      experiments,
+      runSuite,
+      pairwiseJudge: opts.pairwiseJudge ?? new HeuristicPairwiseJudge(),
+      telemetry,
+      clock,
+      ids,
+      logger: silentLogger,
+      metrics,
+      mode: 'offline',
+    }),
     calibrateJudge: new CalibrateJudge({ suites, scorers, judge, telemetry, mode: 'offline' }),
     traceUrl: (id) => `http://jaeger/trace/${id}`,
   };
-  return { services, agent, judge, telemetry, suites, runs, baselines, samples, metrics };
+  return { services, agent, judge, telemetry, suites, runs, baselines, samples, metrics, experiments };
 }

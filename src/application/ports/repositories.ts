@@ -1,5 +1,6 @@
 import type { CalibrationExample } from '../../domain/calibration/calibration.js';
 import type { EvalCase, Dataset } from '../../domain/dataset/eval-case.js';
+import type { Experiment } from '../../domain/experiment/experiment.js';
 import type { ProductionSample } from '../../domain/production/production-sample.js';
 import type { EvalRun, RunMode } from '../../domain/run/eval-run.js';
 import type { SuiteDefinition } from '../../domain/suite/suite.js';
@@ -33,4 +34,11 @@ export interface SampleRepository {
   findById(id: string): Promise<ProductionSample | null>;
   /** Más recientes primero. */
   list(filter?: { suite?: string; limit?: number }): Promise<ProductionSample[]>;
+}
+
+export interface ExperimentRepository {
+  save(experiment: Experiment): Promise<void>;
+  findById(id: string): Promise<Experiment | null>;
+  /** Más recientes primero. */
+  list(filter?: { suite?: string; limit?: number }): Promise<Experiment[]>;
 }

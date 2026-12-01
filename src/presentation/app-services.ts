@@ -6,6 +6,7 @@ import type { ProductionSamples } from '../application/use-cases/production-samp
 import type { PromoteBaseline } from '../application/use-cases/promote-baseline.js';
 import type { QueryRuns } from '../application/use-cases/query-runs.js';
 import type { ReviewProduction } from '../application/use-cases/review-production.js';
+import type { RunExperiment } from '../application/use-cases/run-experiment.js';
 import type { RunSuite } from '../application/use-cases/run-suite.js';
 
 /** Lo que la capa de entrega (CLI / HTTP) necesita: casos de uso, nunca adaptadores. */
@@ -19,6 +20,7 @@ export interface AppServices {
   readonly calibrateJudge: CalibrateJudge;
   readonly monitor: MonitorProduction;
   readonly review: ReviewProduction;
+  readonly experiments: RunExperiment;
   /** URL de la UI de trazas (Jaeger) para un traceId, si está configurada. */
   readonly traceUrl?: (traceId: string) => string;
 }

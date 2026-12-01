@@ -1,11 +1,13 @@
 import type {
   BaselineStore,
+  ExperimentRepository,
   RunRepository,
   SampleRepository,
   SuiteRepository,
 } from '../../../application/ports/repositories.js';
 import type { CalibrationExample } from '../../../domain/calibration/calibration.js';
 import { createDataset, type Dataset, type EvalCase } from '../../../domain/dataset/eval-case.js';
+import type { Experiment } from '../../../domain/experiment/experiment.js';
 import type { ProductionSample } from '../../../domain/production/production-sample.js';
 import type { EvalRun, RunMode } from '../../../domain/run/eval-run.js';
 import { NotFoundError } from '../../../domain/shared/errors.js';
@@ -91,6 +93,25 @@ export class InMemorySampleRepository implements SampleRepository {
         .filter((s) => filter.suite === undefined || s.suite === filter.suite)
         .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
         .slice(0, filter.limit ?? 100),
+    );
+  }
+}
+
+export class InMemoryExperimentRepository implements ExperimentRepository {
+  private readonly items = new Map<string, Experiment>();
+  save(experiment: Experiment): Promise<void> {
+    this.items.set(experiment.id, experiment);
+    return Promise.resolve();
+  }
+  findById(id: string): Promise<Experiment | null> {
+    return Promise.resolve(this.items.get(id) ?? null);
+  }
+  list(filter: { suite?: string; limit?: number } = {}): Promise<Experiment[]> {
+    return Promise.resolve(
+      [...this.items.values()]
+        .filter((e) => filter.suite === undefined || e.suite === filter.suite)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, filter.limit ?? 50),
     );
   }
 }

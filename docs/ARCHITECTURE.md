@@ -40,6 +40,12 @@ MonitorProduction.health(suite)
   └─ assessDrift(): ventana reciente vs anterior → ok | alert | insufficient_data → gauge de salud
      (el servidor lo recalcula cada 30 s; Prometheus lo lee en /metrics)
 
+RunExperiment.start({a, b, pairwise})  ← A/B pareado
+  ├─ RunSuite.start(A) ∥ RunSuite.start(B)   (mismo dataset, en paralelo)
+  ├─ analyzeExperiment(): McNemar exacto (pass rate) + bootstrap con semilla (scorers, pasos, latencia, costo)
+  ├─ (pairwise) por caso: PairwiseJudge(A,B) y PairwiseJudge(B,A) → combineOrders → summarizePairwise
+  └─ ExperimentRepository + EvalMetrics.experimentFinished
+
 ReviewProduction                       ← human-in-the-loop sobre producción
   ├─ queue(suite)   → buildReviewQueue(): reprobadas → dudosas (juez ≈ umbral) → auditoría (hash del id)
   ├─ review(sample) → HumanReview {verdict, reviewer, reason} en la muestra + EvalMetrics.sampleReviewed
@@ -61,6 +67,7 @@ CalibrateJudge.execute(suite)          ← meta-evaluación del juez
 - **Gates honestos.** Lo que no se puede medir (sin baseline, base 0, modos distintos) queda `skipped`, nunca `pass`. Offline y live jamás se comparan.
 - **Baseline en git y protegido.** Cambiar la referencia es un diff revisable; el CI no necesita base de datos. Promover una corrida que no pasa los gates exige `force` (ADR 0003).
 - **Trazas + métricas.** Las trazas (OTLP → Jaeger) explican un caso; las métricas (OTel → `/metrics` → Prometheus) muestran tendencias y alimentan alertas. Las métricas no llevan ids de caso, de corrida ni de traza, para no disparar la cardinalidad (ADR 0004).
+- **Experimentos con estadística honesta.** Diseño pareado, decisión por McNemar en una sola métrica, intervalos como hallazgos secundarios y juez por pares en ambos órdenes contra el sesgo de posición (ADR 0007).
 - **Trayectorias, no solo respuestas.** El scorer `trajectory` evalúa orden y argumentos de las herramientas y la eficiencia del camino; el gate `tool_calls_increase` bloquea agentes que se vuelven más largos (ADR 0006).
 - **Repeticiones y calibración.** Un agente LLM no es determinista y un juez LLM puede equivocarse: `trials` mide estabilidad (pass^k, casos flaky) y `calibrate` mide al juez contra etiquetas humanas (ADR 0003).
 - **Humanos como referencia, con estadística honesta.** La cola prioriza lo útil (fallos y dudas), pero la tasa de fugas se mide solo en una auditoría aleatoria, porque la cola está sesgada a propósito. Las etiquetas vuelven al set de calibración del juez (ADR 0005).

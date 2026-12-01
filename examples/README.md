@@ -2,13 +2,14 @@
 
 Archivos listos para ejecutar contra el stack levantado (`pnpm up` → http://localhost:7500).
 
-| Iteración                      | Carpeta / comando                                                                                | Qué prueba                                                                  |
-| ------------------------------ | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| 1 · Evals + CI                 | `pnpm evals run support-agent` · `pnpm evals run support-agent --variant regressed`              | Suite, scorers, juez, gates (exit 1 en regresión)                           |
-| 2 · Repeticiones y calibración | `pnpm evals run support-agent --variant flaky --trials 3` · `pnpm evals calibrate support-agent` | Casos flaky (pass^k) y acuerdo juez-humano                                  |
-| 3 · Monitoreo                  | [`03-monitoreo/`](03-monitoreo) · `pnpm demo:traffic` · `pnpm evals monitor support-agent`       | Muestras de producción, drift, `/metrics`, alertas Prometheus               |
-| 4 · Revisión humana            | [`04-revision-humana/`](04-revision-humana)                                                      | Cola priorizada, etiquetado, fugas por auditoría, exportación a calibración |
-| 5 · Trayectorias               | [`05-trayectorias/`](05-trayectorias) · `pnpm evals run support-agent --variant sloppy`          | Orden y argumentos de herramientas, pasos repetidos, gate de eficiencia     |
+| Iteración                      | Carpeta / comando                                                                                                 | Qué prueba                                                                  |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| 1 · Evals + CI                 | `pnpm evals run support-agent` · `pnpm evals run support-agent --variant regressed`                               | Suite, scorers, juez, gates (exit 1 en regresión)                           |
+| 2 · Repeticiones y calibración | `pnpm evals run support-agent --variant flaky --trials 3` · `pnpm evals calibrate support-agent`                  | Casos flaky (pass^k) y acuerdo juez-humano                                  |
+| 3 · Monitoreo                  | [`03-monitoreo/`](03-monitoreo) · `pnpm demo:traffic` · `pnpm evals monitor support-agent`                        | Muestras de producción, drift, `/metrics`, alertas Prometheus               |
+| 4 · Revisión humana            | [`04-revision-humana/`](04-revision-humana)                                                                       | Cola priorizada, etiquetado, fugas por auditoría, exportación a calibración |
+| 5 · Trayectorias               | [`05-trayectorias/`](05-trayectorias) · `pnpm evals run support-agent --variant sloppy`                           | Orden y argumentos de herramientas, pasos repetidos, gate de eficiencia     |
+| 6 · Experimentos A/B           | [`06-experimentos/`](06-experimentos) · `pnpm evals experiment support-agent --a stable --b regressed --pairwise` | McNemar, IC bootstrap, juez por pares en ambos órdenes, prueba A/A          |
 
 ## 03-monitoreo
 
@@ -30,3 +31,9 @@ curl -X POST localhost:7500/api/production/samples -H 'content-type: application
 
 - `demo.sh`: estable vs `sloppy` (mismo texto, procedimiento indebido). Deja `reports/trayectorias.md` y `.json`.
 - `casos-trayectoria.jsonl`: un caso por modo (`strict`, `in_order`, `any_order`, sin herramientas) para copiar a un dataset.
+
+## 06-experimentos
+
+- `demo.sh [--api]`: A/A, `regressed` y `sloppy` por CLI; con `--api`, también contra el servidor.
+- `experiments.http`: lanzar, consultar, listar y comparar corridas existentes.
+- `experiment-sloppy.json`, `experiment-aa.json`: cuerpos de `POST /api/suites/:suite/experiments`.

@@ -20,3 +20,31 @@ export interface Judge {
   readonly model: string;
   evaluate(request: JudgeRequest): Promise<JudgeVerdict>;
 }
+
+export interface PairwiseCandidate {
+  readonly output: string;
+  readonly toolCalls: readonly ToolCall[];
+}
+
+export interface PairwiseRequest {
+  readonly rubric: string;
+  readonly input: string;
+  readonly expected?: string;
+  readonly first: PairwiseCandidate;
+  readonly second: PairwiseCandidate;
+}
+
+export interface PairwiseVerdict {
+  readonly preferred: 'first' | 'second' | 'tie';
+  readonly reasoning: string;
+  readonly costUsd: number;
+}
+
+/**
+ * Juez por pares: ¿cuál de dos respuestas es mejor? Más sensible que puntuar cada una por
+ * separado, pero con sesgo de posición: el caso de uso lo consulta en ambos órdenes.
+ */
+export interface PairwiseJudge {
+  readonly model: string;
+  compare(request: PairwiseRequest): Promise<PairwiseVerdict>;
+}

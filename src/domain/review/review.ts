@@ -1,7 +1,9 @@
 import { computeAgreement, type AgreementMetrics, type LabeledVerdict } from '../calibration/calibration.js';
 import type { ProductionSample } from '../production/production-sample.js';
 import { verdictOf, type GateResult } from '../shared/gate.js';
-import { round } from '../shared/stats.js';
+import { round, wilsonInterval } from '../shared/stats.js';
+
+export { wilsonInterval };
 
 /**
  * Revisión humana del tráfico de producción. Ningún evaluador automático es la verdad: una
@@ -109,16 +111,6 @@ export function buildReviewQueue(
       (a, b) =>
         PRIORITY[a.reason] - PRIORITY[b.reason] || b.sample.receivedAt.localeCompare(a.sample.receivedAt),
     );
-}
-
-/** Intervalo de Wilson al 95%: honesto con muestras pequeñas (no da [0,0] con 0 de 10). */
-export function wilsonInterval(successes: number, n: number, z = 1.96): { low: number; high: number } | null {
-  if (n === 0) return null;
-  const p = successes / n;
-  const z2 = z * z;
-  const center = (p + z2 / (2 * n)) / (1 + z2 / n);
-  const margin = (z * Math.sqrt((p * (1 - p)) / n + z2 / (4 * n * n))) / (1 + z2 / n);
-  return { low: round(Math.max(0, center - margin)), high: round(Math.min(1, center + margin)) };
 }
 
 export interface EscapeEstimate {
