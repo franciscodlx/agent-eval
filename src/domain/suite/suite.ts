@@ -12,6 +12,8 @@ export type ScorerSpec =
   | { readonly type: 'tool_calls'; readonly name?: string }
   /** Orden y argumentos de las herramientas (`expectedTrajectory` del caso). */
   | { readonly type: 'trajectory'; readonly name?: string }
+  /** Expectativas por turno de los casos multi-turno (`followUps`). */
+  | { readonly type: 'conversation'; readonly name?: string }
   | { readonly type: 'exact_match'; readonly name?: string }
   | {
       readonly type: 'regex';

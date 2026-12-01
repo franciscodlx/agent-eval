@@ -1,5 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk';
-import type { AgentOutput, ToolCall } from '../../../domain/agent/agent-output.js';
+import type { AgentOutput, ChatTurn, ToolCall } from '../../../domain/agent/agent-output.js';
 import type { AgentUnderTest } from '../../../application/ports/agent.js';
 import type { Telemetry } from '../../../application/ports/telemetry.js';
 import { FALLBACK_BETA } from '../../llm/anthropic-client.js';
@@ -32,14 +32,23 @@ export class ClaudeSupportAgent implements AgentUnderTest {
     readonly model: string,
     private readonly effort: Effort,
     private readonly systemPrompt: string,
-    variant: string,
+    private readonly variant: string,
     private readonly telemetry: Telemetry,
   ) {
     this.name = `support-demo:claude-${variant}`;
   }
 
-  async invoke(input: string, signal?: AbortSignal): Promise<AgentOutput> {
-    const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: 'user', content: input }];
+  async invoke(input: string, signal?: AbortSignal, history: readonly ChatTurn[] = []): Promise<AgentOutput> {
+    // Turnos previos como texto (sin los bloques de herramientas: el agente puede volver a
+    // consultar). `forgetful` simula un historial truncado: solo ve el último mensaje.
+    const previous = this.variant === 'forgetful' ? [] : history;
+    const messages: Anthropic.Beta.BetaMessageParam[] = [
+      ...previous.flatMap((t): Anthropic.Beta.BetaMessageParam[] => [
+        { role: 'user', content: t.user },
+        { role: 'assistant', content: t.assistant || '(sin respuesta)' },
+      ]),
+      { role: 'user', content: input },
+    ];
     const toolCalls: ToolCall[] = [];
     let inputTokens = 0;
     let outputTokens = 0;

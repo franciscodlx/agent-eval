@@ -21,8 +21,9 @@ RunSuite.start(suite)
   ├─ AgentResolver   → AgentUnderTest (según suite y modo)
   ├─ ScorerFactory   → scorers declarados
   └─ por caso (concurrencia limitada) × trials (en serie), una traza por repetición:
-       eval.case                      ← eval.run.id, eval.case.id, eval.trial, eval.passed, eval.score.*
-       ├─ agent.invoke
+       eval.case                      ← eval.run.id, eval.case.id, eval.trial, eval.passed, eval.score.*, eval.turns
+       ├─ agent.invoke                (o un agent.turn por mensaje si el caso tiene followUps;
+       │                               el runner pasa el historial: los agentes no guardan estado)
        │   ├─ anthropic.messages.create   (spans del SDK de Anthropic, mismo tracer provider)
        │   └─ tool.<nombre>
        └─ eval.judge                  ← gen_ai.request.model, eval.score
@@ -67,6 +68,7 @@ CalibrateJudge.execute(suite)          ← meta-evaluación del juez
 - **Gates honestos.** Lo que no se puede medir (sin baseline, base 0, modos distintos) queda `skipped`, nunca `pass`. Offline y live jamás se comparan.
 - **Baseline en git y protegido.** Cambiar la referencia es un diff revisable; el CI no necesita base de datos. Promover una corrida que no pasa los gates exige `force` (ADR 0003).
 - **Trazas + métricas.** Las trazas (OTLP → Jaeger) explican un caso; las métricas (OTel → `/metrics` → Prometheus) muestran tendencias y alimentan alertas. Las métricas no llevan ids de caso, de corrida ni de traza, para no disparar la cardinalidad (ADR 0004).
+- **Conversaciones con agentes sin estado.** El runner conduce los turnos y pasa el historial, igual que una API de chat. Las expectativas finales, las de cada turno y la trayectoria de toda la conversación se evalúan por separado (ADR 0008).
 - **Experimentos con estadística honesta.** Diseño pareado, decisión por McNemar en una sola métrica, intervalos como hallazgos secundarios y juez por pares en ambos órdenes contra el sesgo de posición (ADR 0007).
 - **Trayectorias, no solo respuestas.** El scorer `trajectory` evalúa orden y argumentos de las herramientas y la eficiencia del camino; el gate `tool_calls_increase` bloquea agentes que se vuelven más largos (ADR 0006).
 - **Repeticiones y calibración.** Un agente LLM no es determinista y un juez LLM puede equivocarse: `trials` mide estabilidad (pass^k, casos flaky) y `calibrate` mide al juez contra etiquetas humanas (ADR 0003).

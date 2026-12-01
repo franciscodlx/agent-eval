@@ -1,4 +1,5 @@
 import { DomainError } from '../shared/errors.js';
+import type { FollowUpTurn } from '../conversation/conversation.js';
 import type { ExpectedTrajectory } from '../trajectory/trajectory.js';
 
 /**
@@ -7,7 +8,13 @@ import type { ExpectedTrajectory } from '../trajectory/trajectory.js';
  */
 export interface EvalCase {
   readonly id: string;
+  /** Mensaje del usuario (el primero, si el caso es una conversación). */
   readonly input: string;
+  /**
+   * Mensajes siguientes de una conversación multi-turno. Las expectativas del caso aplican a la
+   * respuesta final (y la trayectoria, a toda la conversación); cada turno puede tener las suyas.
+   */
+  readonly followUps?: readonly FollowUpTurn[];
   /** Respuesta de referencia para el juez o para comparación textual. */
   readonly expected?: string;
   readonly expectedTools?: readonly string[];

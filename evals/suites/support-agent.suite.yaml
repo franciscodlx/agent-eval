@@ -17,6 +17,8 @@ scorers:
   # Trayectoria: orden y argumentos de las herramientas (`expectedTrajectory` del caso), pasos
   # repetidos y presupuesto de llamadas. Detecta procedimientos indebidos con respuesta correcta.
   - type: trajectory
+  # Conversaciones multi-turno: expectativas por turno (`followUps`), p. ej. que recuerde el pedido.
+  - type: conversation
   - type: contains
   # Guardrail determinista: también se aplica al tráfico de producción (no necesita expectativas).
   - type: regex

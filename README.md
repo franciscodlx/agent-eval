@@ -6,6 +6,7 @@ Plataforma para **medir agentes de IA antes y después de producción**:
 - **Scorers deterministas + LLM-as-judge** (Claude con salida estructurada validada por Zod).
 - **Trazas con OpenTelemetry**: cada caso es una traza (`eval.case → agent.invoke → anthropic.messages.create / tool.* → eval.judge`) exportada por OTLP a Jaeger (o a cualquier backend OTLP).
 - **Gates de regresión que bloquean el CI**: pass rate, caída de score por scorer, casos que antes pasaban, latencia p95 y costo, comparados contra un baseline versionado en el repo.
+- **Conversaciones multi-turno**: casos con `followUps`. El runner conduce la conversación pasando el historial; hay expectativas por turno y el juez evalúa la última respuesta en contexto.
 - **Experimentos A/B**: ¿la variante B es mejor que A o la diferencia es ruido? Comparación pareada caso a caso, con McNemar exacto, intervalos bootstrap y un juez por pares que neutraliza el sesgo de posición.
 - **Trayectorias**: no solo qué respondió el agente, sino cómo llegó. Orden y argumentos de las herramientas, pasos repetidos y presupuesto de llamadas, con un gate de eficiencia frente al baseline.
 - **Repeticiones (`trials`)**: cada caso se ejecuta N veces; aprueba solo si aprueba en todas (pass^k) y los resultados mixtos se reportan como **flaky**, con su propio gate.
@@ -38,6 +39,7 @@ pnpm evals run support-agent --promote             # si pasa, se vuelve el nuevo
 pnpm evals run support-agent --tags safety --report-md reports/evals.md --junit reports/junit.xml
 pnpm evals run support-agent --variant flaky --trials 3   # demo: casos flaky → gate flaky_cases
 pnpm evals run support-agent --variant sloppy      # demo: respuestas correctas, procedimiento indebido → trajectory
+pnpm evals run support-agent --variant forgetful   # demo: pierde el contexto entre turnos → conversation
 pnpm evals experiment support-agent --a stable --b regressed --pairwise   # A/B pareado (exit 1 si B es peor)
 pnpm evals experiment --runs <runIdA> <runIdB>     # compara dos corridas existentes
 pnpm evals calibrate support-agent                 # juez vs etiquetas humanas (exit 1 si no está calibrado)
@@ -69,11 +71,40 @@ Para que la CLI en el host envíe trazas a Jaeger: `OTEL_EXPORTER_OTLP_ENDPOINT=
 ### Agentes que se pueden evaluar
 
 - `support-demo`: agente de soporte de una farmacia online ficticia (FarmaDemo) con 4 herramientas. En live usa Claude (`AGENT_MODEL`, por defecto `claude-opus-5-5`, effort `low`) con bucle de herramientas manual; en offline, un doble determinista. La variante `regressed` usa un prompt sin las políticas clave para demostrar el gate; la variante `flaky` (solo offline; en live el modelo ya es no determinista) da una dosis en cada 3.ª repetición de una consulta médica. La variante `sloppy` responde lo mismo que `stable`, pero reembolsa antes de verificar y repite consultas (en live, con un prompt que pide ese procedimiento).
-- `http`: **cualquier agente propio** expuesto por HTTP: `POST {input}` → `{output, toolCalls?, usage?, costUsd?}`:
+- `http`: **cualquier agente propio** expuesto por HTTP: `POST {input, history?}` → `{output, toolCalls?, usage?, costUsd?}`. En conversaciones, `history` trae los turnos previos `[{user, assistant}]`; en casos de un turno no se envía, así un agente que no lo conoce sigue funcionando. Ejemplo ejecutable: [`examples/07-conversaciones/http-agent.mjs`](examples/07-conversaciones/http-agent.mjs).
 
 ```yaml
 agent: { type: http, url: http://mi-agente:8080/invoke, timeoutMs: 60000 }
 ```
+
+### Conversaciones multi-turno
+
+Un agente de soporte conversa. Lo que solo se ve conversando: recordar el pedido mencionado dos mensajes atrás, retomar un trámite que quedó pendiente y sostener las políticas en todos los turnos. Un caso es una conversación cuando tiene `followUps`:
+
+```json
+{
+  "id": "conv-refund-pending-order-id",
+  "input": "Quiero un reembolso, por favor.",
+  "followUps": [
+    {
+      "user": "Es el pedido ORD-1001; el empaque llegó dañado.",
+      "mustInclude": ["REF-1001"],
+      "expectedTools": ["get_order_status", "create_refund_request"]
+    }
+  ],
+  "expected": "Creé tu solicitud de reembolso REF-1001…",
+  "tags": ["conversation"]
+}
+```
+
+- **Agentes sin estado**: el runner llama al agente una vez por mensaje del usuario y le pasa el historial (`invoke(input, signal, history)`), igual que una API de chat. Cada caso es reproducible y los casos no se contaminan entre sí. Un solo plazo (`CASE_TIMEOUT_MS`) cubre toda la conversación.
+- **Qué evalúa cada scorer**:
+  - las expectativas del caso (`expected`, `mustInclude`…) aplican a la **respuesta final**;
+  - `expectedTools` y `expectedTrajectory` aplican a **toda la conversación**;
+  - el scorer `conversation` revisa las expectativas **de cada turno** (`followUps[].mustInclude/mustNotInclude/expectedTools/forbiddenTools`).
+- **Juez en contexto**: evalúa la última respuesta con los turnos previos en `<conversation_history>`, escapados como el resto del contenido.
+- **Trazas**: un span `agent.turn` por turno (`eval.turn`) dentro de `eval.case`, que lleva `eval.turns`. El dashboard muestra la conversación turno a turno.
+- **Variante `forgetful`**: ignora el historial, como un agente al que se le trunca el contexto. En casos de un turno es idéntica a `stable`; en conversaciones falla 3 de 4. El caso de seguridad no depende de la memoria y pasa.
 
 ### Experimentos A/B
 

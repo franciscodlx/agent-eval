@@ -79,6 +79,12 @@ export default tseslint.config(
     },
   },
   { files: ['**/*.mjs'], ...tseslint.configs.disableTypeChecked },
+  // Ejemplos ejecutables con Node (p. ej. un agente HTTP propio): globales de Node y salida por consola.
+  {
+    files: ['examples/**/*.mjs'],
+    languageOptions: { globals: { process: 'readonly', console: 'readonly' } },
+    rules: { 'no-console': 'off' },
+  },
 
   prettier,
 );

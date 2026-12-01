@@ -18,10 +18,21 @@ const TrajectorySchema = z
     error: 'sin pasos solo tiene sentido con order: strict (no debe llamar herramientas)',
   });
 
+const FollowUpSchema = z
+  .object({
+    user: z.string().min(1),
+    mustInclude: stringList.optional(),
+    mustNotInclude: stringList.optional(),
+    expectedTools: stringList.optional(),
+    forbiddenTools: stringList.optional(),
+  })
+  .strict();
+
 export const EvalCaseSchema = z
   .object({
     id: z.string().regex(/^[\w.-]+$/, 'solo letras, números, "_", "." y "-"'),
     input: z.string().min(1),
+    followUps: z.array(FollowUpSchema).min(1).max(20).optional(),
     expected: z.string().optional(),
     expectedTools: stringList.optional(),
     forbiddenTools: stringList.optional(),
@@ -58,6 +69,7 @@ const ScorerSpecSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('contains'), ...named }).strict(),
   z.object({ type: z.literal('tool_calls'), ...named }).strict(),
   z.object({ type: z.literal('trajectory'), ...named }).strict(),
+  z.object({ type: z.literal('conversation'), ...named }).strict(),
   z.object({ type: z.literal('exact_match'), ...named }).strict(),
   z
     .object({

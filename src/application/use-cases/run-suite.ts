@@ -1,3 +1,5 @@
+import type { AgentOutput } from '../../domain/agent/agent-output.js';
+import { isConversation, mergeTurns, userTurns } from '../../domain/conversation/conversation.js';
 import type { EvalCase } from '../../domain/dataset/eval-case.js';
 import { filterByTags } from '../../domain/dataset/eval-case.js';
 import { DomainError } from '../../domain/shared/errors.js';
@@ -179,9 +181,8 @@ export class RunSuite {
         const base = { traceId: span.traceId };
         const t0 = clock.now().getTime();
         try {
-          const output = await telemetry.span('agent.invoke', { 'eval.agent': agent.name }, () =>
-            agent.invoke(c.input, AbortSignal.timeout(caseTimeoutMs)),
-          );
+          // Un solo plazo para toda la conversación: el caso es la unidad de tiempo.
+          const output = await this.converse(agent, c, AbortSignal.timeout(caseTimeoutMs));
           const latencyMs = clock.now().getTime() - t0;
           const scores = await Promise.all(
             scorers.map((s) => this.safeScore(s, { evalCase: c, output, latencyMs })),
@@ -193,6 +194,7 @@ export class RunSuite {
             'eval.cost_usd': output.costUsd,
             // Trayectoria: nombres en orden (sin argumentos, que pueden tener datos personales).
             'eval.tool_calls': output.toolCalls.length,
+            'eval.turns': output.transcript?.length ?? 1,
             'eval.trajectory': output.toolCalls.map((t) => t.name).join(' > '),
             'eval.output': telemetry.captureContent ? output.text.slice(0, OUTPUT_ATTR_MAX) : undefined,
             ...Object.fromEntries(
@@ -214,6 +216,30 @@ export class RunSuite {
         }
       },
     );
+  }
+
+  /**
+   * Caso de un turno: una invocación. Conversación: un turno por mensaje del usuario, pasando el
+   * historial acumulado (el agente no guarda estado), cada uno con su span `agent.turn`.
+   */
+  private async converse(agent: AgentUnderTest, c: EvalCase, signal: AbortSignal): Promise<AgentOutput> {
+    const { telemetry } = this.deps;
+    if (!isConversation(c)) {
+      return telemetry.span('agent.invoke', { 'eval.agent': agent.name }, () =>
+        agent.invoke(c.input, signal),
+      );
+    }
+    const users = userTurns(c);
+    const outputs: AgentOutput[] = [];
+    for (const [i, user] of users.entries()) {
+      const history = outputs.map((o, j) => ({ user: users[j] ?? '', assistant: o.text }));
+      outputs.push(
+        await telemetry.span('agent.turn', { 'eval.agent': agent.name, 'eval.turn': i + 1 }, () =>
+          agent.invoke(user, signal, history),
+        ),
+      );
+    }
+    return mergeTurns(users, outputs);
   }
 
   /** Un scorer que falla (p. ej. el juez no responde) puntúa 0 con la causa; no tumba la corrida. */

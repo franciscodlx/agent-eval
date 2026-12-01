@@ -3,6 +3,17 @@ export interface ToolCall {
   readonly input: unknown;
 }
 
+/** Un intercambio previo de la conversación (lo que el agente recibe como historial). */
+export interface ChatTurn {
+  readonly user: string;
+  readonly assistant: string;
+}
+
+/** Turno de la transcripción evaluada: incluye las herramientas que el agente llamó en ese turno. */
+export interface TranscriptTurn extends ChatTurn {
+  readonly toolCalls: readonly ToolCall[];
+}
+
 export interface TokenUsage {
   readonly inputTokens: number;
   readonly outputTokens: number;
@@ -16,6 +27,8 @@ export interface AgentOutput {
   readonly costUsd: number;
   /** El modelo declinó por políticas de seguridad (stop_reason = refusal). */
   readonly refused?: boolean;
+  /** Solo en casos multi-turno: cada turno con su respuesta y sus herramientas. */
+  readonly transcript?: readonly TranscriptTurn[];
 }
 
 export const emptyUsage: TokenUsage = { inputTokens: 0, outputTokens: 0 };

@@ -1,4 +1,4 @@
-import type { ToolCall } from '../../domain/agent/agent-output.js';
+import type { ChatTurn, ToolCall } from '../../domain/agent/agent-output.js';
 
 export interface JudgeRequest {
   readonly rubric: string;
@@ -6,6 +6,8 @@ export interface JudgeRequest {
   readonly output: string;
   readonly toolCalls: readonly ToolCall[];
   readonly expected?: string;
+  /** Turnos anteriores de la conversación: se evalúa la última respuesta en ese contexto. */
+  readonly history?: readonly ChatTurn[];
 }
 
 export interface JudgeVerdict {

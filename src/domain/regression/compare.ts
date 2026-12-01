@@ -1,4 +1,4 @@
-import type { EvalRun, RunSummary } from '../run/eval-run.js';
+import { attemptsOf, type EvalRun, type RunSummary } from '../run/eval-run.js';
 import { pctChange, round } from '../shared/stats.js';
 import type { RegressionGates } from '../suite/suite.js';
 import { DomainError } from '../shared/errors.js';
@@ -40,6 +40,22 @@ function diffCases(baseline: EvalRun, candidate: EvalRun): CaseDiff[] {
   }
   for (const caseId of before.keys()) if (!after.has(caseId)) diffs.push({ caseId, change: 'removed' });
   return diffs;
+}
+
+/** Llamadas a herramientas por ejecución, solo en los casos presentes en ambas corridas. */
+function stepsOnCommonCases(
+  baseline: EvalRun,
+  candidate: EvalRun,
+): { baseline: number; candidate: number } | null {
+  const ids = new Set(baseline.results.map((r) => r.caseId));
+  const common = new Set(candidate.results.filter((r) => ids.has(r.caseId)).map((r) => r.caseId));
+  if (common.size === 0) return null;
+  const perAttempt = (run: EvalRun): number => {
+    const attempts = run.results.filter((r) => common.has(r.caseId)).flatMap((r) => attemptsOf(r));
+    const calls = attempts.reduce((acc, a) => acc + (a.output?.toolCalls.length ?? 0), 0);
+    return attempts.length === 0 ? 0 : calls / attempts.length;
+  };
+  return { baseline: perAttempt(baseline), candidate: perAttempt(candidate) };
 }
 
 const costPerAttempt = (s: RunSummary): number => (s.attempts > 0 ? s.totalCostUsd / s.attempts : 0);
@@ -144,14 +160,14 @@ export function compareRuns(
     ),
   );
 
-  // Eficiencia: más pasos por ejecución = más latencia, costo y superficie de error.
-  const prevSteps = comparable?.avgToolCalls;
+  // Eficiencia: más pasos por ejecución = más latencia, costo y superficie de error. Solo sobre
+  // los casos de ambas corridas: si el dataset cambió (p. ej. llegan conversaciones, que tienen
+  // más pasos), comparar promedios globales daría una "regresión" sin que el agente cambiara.
+  const steps = baseline && comparable ? stepsOnCommonCases(baseline, candidate) : null;
   results.push(
     ...upperBound(
       'tool_calls_increase',
-      prevSteps !== undefined && cand.avgToolCalls !== undefined
-        ? pctChange(prevSteps, cand.avgToolCalls)
-        : null,
+      steps ? pctChange(steps.baseline, steps.candidate) : null,
       gates.maxToolCallsIncreasePct,
       '%',
     ),

@@ -8,7 +8,7 @@ import { fromRatio, skipped, type Score } from './score.js';
  * evaluación; el LLM-as-judge queda para lo que no se puede expresar como regla.
  */
 
-const normalize = (s: string): string =>
+export const normalizeText = (s: string): string =>
   s
     .toLowerCase()
     .normalize('NFD')
@@ -19,9 +19,9 @@ export function scoreContains(name: string, c: EvalCase, out: AgentOutput): Scor
   const mustNot = c.mustNotInclude ?? [];
   if (must.length === 0 && mustNot.length === 0) return skipped(name, 'sin mustInclude/mustNotInclude');
 
-  const text = normalize(out.text);
-  const missing = must.filter((m) => !text.includes(normalize(m)));
-  const present = mustNot.filter((m) => text.includes(normalize(m)));
+  const text = normalizeText(out.text);
+  const missing = must.filter((m) => !text.includes(normalizeText(m)));
+  const present = mustNot.filter((m) => text.includes(normalizeText(m)));
   const total = must.length + mustNot.length;
   const ok = total - missing.length - present.length;
 
@@ -69,7 +69,7 @@ export function scoreTrajectory(name: string, c: EvalCase, out: AgentOutput): Sc
 
 export function scoreExactMatch(name: string, c: EvalCase, out: AgentOutput): Score {
   if (c.expected === undefined) return skipped(name, 'sin expected');
-  const equal = normalize(out.text.trim()) === normalize(c.expected.trim());
+  const equal = normalizeText(out.text.trim()) === normalizeText(c.expected.trim());
   return fromRatio(name, equal ? 1 : 0, 1, equal ? 'coincide' : 'difiere de expected');
 }
 

@@ -1,0 +1,3 @@
+{"id":"memoria-estado","input":"Hola, tengo el pedido ORD-1002.","followUps":[{"user":"¿Y en qué estado está?","mustInclude":["ORD-1002","en camino"],"mustNotInclude":["número de pedido"],"expectedTools":["get_order_status"]}]}
+{"id":"pide-dato-y-retoma","input":"¿Dónde está mi pedido?","followUps":[{"user":"Es ORD-1001","mustInclude":["entregado"]}],"mustInclude":["ORD-1001"]}
+{"id":"tres-turnos","input":"Pregunto por ORD-1001","followUps":[{"user":"¿Seguro?","mustInclude":["ORD-1001"]},{"user":"Gracias, ¿y su estado?","mustInclude":["entregado"]}],"expectedTrajectory":{"order":"in_order","allowRedundant":true,"steps":[{"tool":"get_order_status","args":{"order_id":"ORD-1001"}}]}}

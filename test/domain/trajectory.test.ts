@@ -169,7 +169,7 @@ describe('esquema y gate de eficiencia', () => {
     ).toBe(true);
   });
 
-  it('tool_calls_increase compara pasos por ejecución; skipped si el baseline no los tiene', () => {
+  it('tool_calls_increase compara pasos por ejecución solo en los casos comunes', () => {
     const withCalls = (n: number) =>
       output(
         'ok',
@@ -186,9 +186,18 @@ describe('esquema y gate de eficiencia', () => {
       );
     expect(gate(base)).toMatchObject({ status: 'fail', actual: 100 });
 
-    // Baseline anterior a la v0.5: su resumen no tiene avgToolCalls.
-    if (!base.summary) throw new Error('el baseline debe tener resumen');
-    const { avgToolCalls: _omit, ...legacy } = base.summary;
-    expect(gate({ ...base, summary: legacy })).toMatchObject({ status: 'skipped' });
+    // Un caso nuevo con muchos pasos no cuenta: no existía en el baseline.
+    const grown = completedRun('grown', [
+      caseResult('a', true, { output: withCalls(1) }),
+      caseResult('nuevo', true, { output: withCalls(6) }),
+    ]);
+    expect(
+      compareRuns(grown, base, { maxToolCallsIncreasePct: 20 }).gates.find(
+        (g) => g.gate === 'tool_calls_increase',
+      ),
+    ).toMatchObject({ status: 'pass', actual: 0 });
+    // Sin casos en común no hay comparación posible.
+    const other = completedRun('other', [caseResult('z', true, { output: withCalls(1) })]);
+    expect(gate(other)).toMatchObject({ status: 'skipped' });
   });
 });

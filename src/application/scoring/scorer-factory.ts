@@ -1,3 +1,4 @@
+import { scoreConversation } from '../../domain/conversation/conversation.js';
 import {
   scoreContains,
   scoreExactMatch,
@@ -35,6 +36,10 @@ export class ScorerFactory {
       case 'tool_calls':
         return sync(name, false, ({ evalCase, output }) =>
           Promise.resolve(scoreToolCalls(name, evalCase, output)),
+        );
+      case 'conversation':
+        return sync(name, false, ({ evalCase, output }) =>
+          Promise.resolve(scoreConversation(name, evalCase, output)),
         );
       case 'trajectory':
         return sync(name, false, ({ evalCase, output }) =>

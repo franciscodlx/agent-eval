@@ -13,7 +13,7 @@ import {
 } from './support-demo/system-prompt.js';
 import { ScriptedSupportAgent } from './support-demo/scripted-support-agent.js';
 
-const VARIANTS = ['stable', 'regressed', 'flaky', 'sloppy'] as const;
+const VARIANTS = ['stable', 'regressed', 'flaky', 'sloppy', 'forgetful'] as const;
 type Variant = (typeof VARIANTS)[number];
 const isVariant = (v: string): v is Variant => (VARIANTS as readonly string[]).includes(v);
 

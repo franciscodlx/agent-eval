@@ -23,9 +23,14 @@ export class LlmJudgeScorer implements Scorer {
       'eval.judge',
       { 'eval.scorer': this.name, 'gen_ai.request.model': this.judge.model },
       async (span) => {
+        const turns = output.transcript ?? [];
         const verdict = await this.judge.evaluate({
           rubric,
-          input: evalCase.input,
+          // En una conversación se juzga la última respuesta, con el resto como contexto.
+          input: turns.at(-1)?.user ?? evalCase.input,
+          ...(turns.length > 1 && {
+            history: turns.slice(0, -1).map(({ user, assistant }) => ({ user, assistant })),
+          }),
           output: output.text,
           toolCalls: output.toolCalls,
           ...(evalCase.expected !== undefined && { expected: evalCase.expected }),

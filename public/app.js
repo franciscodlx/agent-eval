@@ -281,6 +281,7 @@ function renderSuites() {
           demo ? action('Variante "regressed"', start({ variant: 'regressed' })) : null,
           demo ? action('Variante "flaky" ×3', start({ variant: 'flaky', trials: 3 })) : null,
           demo ? action('Variante "sloppy"', start({ variant: 'sloppy' })) : null,
+          demo ? action('Variante "forgetful"', start({ variant: 'forgetful' })) : null,
           suite.calibration ? action('Calibrar juez', calibrate) : null,
           action('Tendencias', () => openTrends(suite.name)),
         ),
@@ -428,9 +429,13 @@ async function openRun(id) {
               {},
               (r.output?.text ?? '—').slice(0, 60) + ((r.output?.text?.length ?? 0) > 60 ? '…' : ''),
             ),
-            h('p', {}, h('b', {}, 'Input: '), r.input),
-            h('p', {}, r.output?.text ?? ''),
-            trajectoryList(r.output?.toolCalls ?? []),
+            ...(r.output?.transcript
+              ? [transcriptView(r.output.transcript)]
+              : [
+                  h('p', {}, h('b', {}, 'Input: '), r.input),
+                  h('p', {}, r.output?.text ?? ''),
+                  trajectoryList(r.output?.toolCalls ?? []),
+                ]),
           ),
           `${r.latencyMs} ms`,
           traceLink(r.traceId),
@@ -439,6 +444,23 @@ async function openRun(id) {
     ),
   );
   document.getElementById('run-dialog').showModal();
+}
+
+/** Conversación multi-turno: cada turno con el mensaje del usuario, la respuesta y sus herramientas. */
+function transcriptView(transcript) {
+  return h(
+    'ol',
+    { class: 'transcript', 'aria-label': `Conversación de ${transcript.length} turnos` },
+    ...transcript.map((t, i) =>
+      h(
+        'li',
+        {},
+        h('p', { class: 'turn-user' }, h('span', { class: 'muted' }, `Turno ${i + 1} · usuario: `), t.user),
+        h('p', { class: 'turn-agent' }, h('span', { class: 'muted' }, 'agente: '), t.assistant),
+        t.toolCalls.length > 0 ? trajectoryList(t.toolCalls) : null,
+      ),
+    ),
+  );
 }
 
 /** Trayectoria del agente: cada llamada con sus argumentos, en orden. */
@@ -801,7 +823,7 @@ async function renderReview() {
     );
 }
 
-const DEMO_VARIANTS = ['stable', 'regressed', 'flaky', 'sloppy'];
+const DEMO_VARIANTS = ['stable', 'regressed', 'flaky', 'sloppy', 'forgetful'];
 const VERDICT = {
   b_better: ['B es mejor', 'pass'],
   b_worse: ['B es peor', 'fail'],

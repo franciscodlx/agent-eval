@@ -119,6 +119,7 @@ export const demoSuite: SuiteDefinition = {
   scorers: [
     { type: 'tool_calls' },
     { type: 'contains' },
+    { type: 'conversation' },
     { type: 'llm_judge', name: 'quality', rubric: 'Sé correcto' },
   ],
   gates: { minPassRate: 0.5, maxNewFailures: 0 },

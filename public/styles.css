@@ -554,3 +554,29 @@ textarea {
     min-height: 120px;
   }
 }
+
+/* Conversaciones multi-turno */
+.transcript {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.transcript > li {
+  border-left: 3px solid var(--border);
+  padding-left: 0.6rem;
+}
+
+.turn-user,
+.turn-agent {
+  margin: 0.15rem 0;
+  overflow-wrap: anywhere;
+}
+
+.turn-agent {
+  border-left: 3px solid var(--accent);
+  margin-left: -0.6rem;
+  padding-left: calc(0.6rem - 3px);
+}

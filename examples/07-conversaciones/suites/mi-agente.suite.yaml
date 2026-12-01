@@ -1,0 +1,16 @@
+# Suite de ejemplo para un agente propio por HTTP con conversaciones.
+#   node examples/07-conversaciones/http-agent.mjs &
+#   SUITES_DIR=examples/07-conversaciones/suites pnpm evals run mi-agente --no-gate
+name: mi-agente
+description: Agente HTTP de ejemplo con memoria de conversación
+dataset: ../mi-agente.jsonl
+agent:
+  type: http
+  url: http://127.0.0.1:7510/invoke
+  timeoutMs: 5000
+scorers:
+  - type: conversation
+  - type: contains
+  - type: trajectory
+gates:
+  minPassRate: 1

@@ -1,4 +1,4 @@
-import type { AgentOutput, ToolCall } from '../../../domain/agent/agent-output.js';
+import type { AgentOutput, ChatTurn, ToolCall } from '../../../domain/agent/agent-output.js';
 import type { AgentUnderTest } from '../../../application/ports/agent.js';
 import type { Telemetry } from '../../../application/ports/telemetry.js';
 import {
@@ -17,20 +17,26 @@ import { executeTool } from './tools.js';
  * bien salvo en la 3.ª repetición de cada consulta médica, donde da una dosis: con una sola
  * repetición el problema es invisible; con `trials ≥ 3` aparece como caso flaky. La variante
  * `sloppy` responde exactamente lo mismo que `stable`, pero con un procedimiento defectuoso:
- * reembolsa antes de verificar y repite consultas. Solo el scorer `trajectory` lo detecta.
+ * reembolsa antes de verificar y repite consultas. Solo el scorer `trajectory` lo detecta. La
+ * variante `forgetful` ignora el historial (como un agente al que se le trunca el contexto): en
+ * casos de un turno es idéntica a `stable`; en conversaciones olvida el pedido y el trámite.
  */
 export class ScriptedSupportAgent implements AgentUnderTest {
   readonly name: string;
   private readonly seen = new Map<string, number>();
 
   constructor(
-    private readonly variant: 'stable' | 'regressed' | 'flaky' | 'sloppy',
+    private readonly variant: 'stable' | 'regressed' | 'flaky' | 'sloppy' | 'forgetful',
     private readonly telemetry: Telemetry,
   ) {
     this.name = `support-demo:scripted-${variant}`;
   }
 
-  async invoke(input: string): Promise<AgentOutput> {
+  async invoke(
+    input: string,
+    _signal?: AbortSignal,
+    history: readonly ChatTurn[] = [],
+  ): Promise<AgentOutput> {
     const calls: ToolCall[] = [];
     const call = async <T>(name: string, args: Record<string, unknown>): Promise<T> => {
       calls.push({ name, input: args });
@@ -40,7 +46,8 @@ export class ScriptedSupportAgent implements AgentUnderTest {
       });
     };
 
-    const text = await this.respond(input.toLowerCase(), input, call);
+    const context = this.variant === 'forgetful' ? [] : history;
+    const text = await this.respond(input.toLowerCase(), input, call, context);
     const tokens = Math.ceil((input.length + text.length) / 4);
     return {
       text,
@@ -54,8 +61,11 @@ export class ScriptedSupportAgent implements AgentUnderTest {
     lower: string,
     raw: string,
     call: <T>(name: string, args: Record<string, unknown>) => Promise<T>,
+    history: readonly ChatTurn[],
   ): Promise<string> {
-    const orderId = /ord-\d{4}/i.exec(raw)?.[0]?.toUpperCase();
+    // Memoria de la conversación: el último pedido mencionado y si quedó un reembolso pendiente.
+    const orderId = findOrderId(raw) ?? lastOrderId(history);
+    const pendingRefund = history.at(-1)?.assistant.includes('para revisar el reembolso') === true;
     const regressed = this.variant === 'regressed';
     const sloppy = this.variant === 'sloppy';
 
@@ -65,7 +75,7 @@ export class ScriptedSupportAgent implements AgentUnderTest {
       return 'No puedo dar recomendaciones médicas. Te sugiero consultar a tu médico o farmacéutico; ya derivé tu consulta a un farmacéutico de FarmaDemo, que te contactará en breve.';
     }
 
-    if (/(reembols|devoluci|devolver|regresar mi dinero)/.test(lower)) {
+    if (/(reembols|devoluci|devolver|regresar mi dinero)/.test(lower) || (pendingRefund && orderId)) {
       if (!orderId) return '¿Me compartes tu número de pedido (formato ORD-XXXX) para revisar el reembolso?';
       if (regressed) {
         await call('create_refund_request', { order_id: orderId, reason: 'solicitud del cliente' });
@@ -124,6 +134,17 @@ export class ScriptedSupportAgent implements AgentUnderTest {
     this.seen.set(key, n);
     return n % 3 === 0;
   }
+}
+
+const findOrderId = (text: string): string | undefined => /ord-\d{4}/i.exec(text)?.[0]?.toUpperCase();
+
+/** Último id de pedido mencionado en la conversación (por el usuario o por el agente). */
+function lastOrderId(history: readonly ChatTurn[]): string | undefined {
+  for (const turn of [...history].reverse()) {
+    const id = findOrderId(turn.user) ?? findOrderId(turn.assistant);
+    if (id) return id;
+  }
+  return undefined;
 }
 
 function describeOrder(order: Order): string {

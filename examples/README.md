@@ -10,6 +10,7 @@ Archivos listos para ejecutar contra el stack levantado (`pnpm up` → http://lo
 | 4 · Revisión humana            | [`04-revision-humana/`](04-revision-humana)                                                                       | Cola priorizada, etiquetado, fugas por auditoría, exportación a calibración |
 | 5 · Trayectorias               | [`05-trayectorias/`](05-trayectorias) · `pnpm evals run support-agent --variant sloppy`                           | Orden y argumentos de herramientas, pasos repetidos, gate de eficiencia     |
 | 6 · Experimentos A/B           | [`06-experimentos/`](06-experimentos) · `pnpm evals experiment support-agent --a stable --b regressed --pairwise` | McNemar, IC bootstrap, juez por pares en ambos órdenes, prueba A/A          |
+| 7 · Conversaciones             | [`07-conversaciones/`](07-conversaciones) · `pnpm evals run support-agent --variant forgetful`                    | Casos multi-turno, memoria entre turnos, agente HTTP propio con historial   |
 
 ## 03-monitoreo
 
@@ -37,3 +38,9 @@ curl -X POST localhost:7500/api/production/samples -H 'content-type: application
 - `demo.sh [--api]`: A/A, `regressed` y `sloppy` por CLI; con `--api`, también contra el servidor.
 - `experiments.http`: lanzar, consultar, listar y comparar corridas existentes.
 - `experiment-sloppy.json`, `experiment-aa.json`: cuerpos de `POST /api/suites/:suite/experiments`.
+
+## 07-conversaciones
+
+- `demo.sh`: stable vs `forgetful` en conversaciones, el experimento A/B y tu propio agente HTTP con y sin memoria.
+- `http-agent.mjs`: agente HTTP mínimo (sin dependencias) que cumple el contrato `POST {input, history?}`; `--forget` ignora el historial.
+- `suites/mi-agente.suite.yaml` + `mi-agente.jsonl`: suite de ejemplo para ese agente (`SUITES_DIR=examples/07-conversaciones/suites pnpm evals run mi-agente`).
