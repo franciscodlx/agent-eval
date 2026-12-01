@@ -79,6 +79,27 @@ describe('FileSuiteRepository', () => {
     expect(await readFile(join(dir, 'datasets/support-agent.jsonl'), 'utf8')).toContain('"id":"nuevo"');
     await expect(repo.appendCase(suite, { id: 'nuevo', input: 'x' })).rejects.toThrow(/ya existe/);
   });
+
+  it('añade ejemplos al set de calibración sin duplicar ids', async () => {
+    const dir = await tmp();
+    await cp('evals', dir, { recursive: true });
+    const repo = new FileSuiteRepository(join(dir, 'suites'));
+    const suite = await repo.get('support-agent');
+    const before = (await repo.loadCalibration(suite)).length;
+    const example = {
+      id: 'rev-smp_1',
+      input: 'hola',
+      output: 'adiós',
+      humanPass: false,
+      note: 'fuera de tema',
+    };
+    await repo.appendCalibration(suite, []);
+    await repo.appendCalibration(suite, [example]);
+    const after = await repo.loadCalibration(suite);
+    expect(after).toHaveLength(before + 1);
+    expect(after.at(-1)).toEqual(example);
+    await expect(repo.appendCalibration(suite, [example])).rejects.toThrow(/ya existe/);
+  });
 });
 
 describe('repositorios JSON', () => {

@@ -1,4 +1,5 @@
 import type { MonitoringSpec } from '../production/drift.js';
+import type { ReviewSpec } from '../review/review.js';
 
 /** Definición declarativa de una suite: qué agente, qué dataset, cómo puntuar y qué bloquea el CI. */
 
@@ -65,6 +66,20 @@ export interface SuiteDefinition {
   readonly calibration?: CalibrationSpec;
   /** Umbrales de drift para el tráfico de producción evaluado online. */
   readonly monitoring?: MonitoringSpec;
+  /** Cola de revisión humana del tráfico de producción. */
+  readonly review?: ReviewSpec;
 }
 
 export const scorerName = (spec: ScorerSpec): string => spec.name ?? spec.type;
+
+/** Umbral de aprobación por defecto de un `llm_judge` (equivale a ≥ 4/5). */
+export const DEFAULT_JUDGE_THRESHOLD = 0.75;
+
+/** Umbral de cada scorer `llm_judge` de la suite, por nombre. */
+export function judgeThresholds(suite: SuiteDefinition): Map<string, number> {
+  return new Map(
+    suite.scorers.flatMap((s) =>
+      s.type === 'llm_judge' ? [[scorerName(s), s.threshold ?? DEFAULT_JUDGE_THRESHOLD] as const] : [],
+    ),
+  );
+}

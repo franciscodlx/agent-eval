@@ -90,6 +90,7 @@ describe('exposición Prometheus y API de monitoreo', () => {
     metrics.recorder.runFinished({ suite: 'demo', mode: 'offline', passRate: 0.95 });
     metrics.recorder.onlineSampleEvaluated({ suite: 'demo', passed: false, scores: [] });
     metrics.recorder.productionHealth({ suite: 'demo', status: 'alert' });
+    metrics.recorder.sampleReviewed({ suite: 'demo', reason: 'audit', agrees: false });
 
     const res = await request(http).get('/metrics');
     expect(res.status).toBe(200);
@@ -98,6 +99,9 @@ describe('exposición Prometheus y API de monitoreo', () => {
     expect(res.text).toMatch(/agent_evals_run_pass_rate\{[^}]*\} 0\.95/);
     expect(res.text).toMatch(/agent_evals_online_samples_total\{[^}]*result="fail"/);
     expect(res.text).toMatch(/agent_evals_production_health\{suite="demo"[^}]*\} 1/);
+    expect(res.text).toMatch(
+      /agent_evals_review_verdicts_total\{[^}]*reason="audit"[^}]*agreement="disagree"/,
+    );
     await metrics.shutdown();
 
     await feed(ctx, good(6));

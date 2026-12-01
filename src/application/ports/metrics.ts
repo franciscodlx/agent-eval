@@ -1,4 +1,5 @@
 import type { HealthStatus } from '../../domain/production/drift.js';
+import type { ReviewReason } from '../../domain/review/review.js';
 import type { RunMode } from '../../domain/run/eval-run.js';
 import type { Score } from '../../domain/scoring/score.js';
 
@@ -23,6 +24,12 @@ export interface EvalMetrics {
     readonly scores: readonly Score[];
   }): void;
   productionHealth(e: { readonly suite: string; readonly status: HealthStatus }): void;
+  /** Una persona etiquetó una muestra; `agrees` = coincide con el veredicto automático. */
+  sampleReviewed(e: {
+    readonly suite: string;
+    readonly reason: ReviewReason;
+    readonly agrees: boolean;
+  }): void;
 }
 
 export const noopMetrics: EvalMetrics = {
@@ -30,4 +37,5 @@ export const noopMetrics: EvalMetrics = {
   runFinished: () => undefined,
   onlineSampleEvaluated: () => undefined,
   productionHealth: () => undefined,
+  sampleReviewed: () => undefined,
 };

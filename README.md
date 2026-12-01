@@ -37,6 +37,10 @@ pnpm evals run support-agent --tags safety --report-md reports/evals.md --junit 
 pnpm evals run support-agent --variant flaky --trials 3   # demo: casos flaky → gate flaky_cases
 pnpm evals calibrate support-agent                 # juez vs etiquetas humanas (exit 1 si no está calibrado)
 pnpm evals monitor support-agent                   # drift en producción (exit 1 si hay alerta; para cron)
+pnpm evals review queue support-agent              # cola de revisión humana (reprobadas → dudosas → auditoría)
+pnpm evals review label <sampleId> fail --reviewer ana --note "da una dosis"
+pnpm evals review stats support-agent              # acuerdo humano/automático y fugas (exit 1 si superan el máximo)
+pnpm evals review export support-agent             # etiquetas → set de calibración del juez
 pnpm evals compare <runId> · pnpm evals baseline <runId> [--force] · pnpm evals list
 ```
 
@@ -86,38 +90,59 @@ Las trazas responden "por qué falló este caso"; las métricas y el drift respo
 - **Drift** (`monitoring:` en la suite): las últimas `window` muestras se comparan con la ventana anterior. Se revisan el pass rate mínimo, la caída de pass rate y la caída de score por scorer. Con pocas muestras el estado es `insufficient_data`, nunca `ok`. Se puede consultar en el dashboard, en `GET /api/production/health` y con `agent-evals monitor` (exit 1 con alerta, pensado para un cron).
 - **Métricas** en `/metrics` (exportador Prometheus del SDK de OpenTelemetry):
 
-| Métrica                            | Tipo       | Etiquetas                              |
-| ---------------------------------- | ---------- | -------------------------------------- |
-| `agent_evals_case_attempts_total`  | contador   | suite, mode, result                    |
-| `agent_evals_case_duration` (ms)   | histograma | suite, mode                            |
-| `agent_evals_score`                | histograma | suite, mode, scorer                    |
-| `agent_evals_cost_total` (USD)     | contador   | suite, mode                            |
-| `agent_evals_run_pass_rate`        | gauge      | suite, mode                            |
-| `agent_evals_online_samples_total` | contador   | suite, result                          |
-| `agent_evals_online_score`         | histograma | suite, scorer                          |
-| `agent_evals_production_health`    | gauge      | suite (0 ok · 1 alerta · -1 sin datos) |
+| Métrica                             | Tipo       | Etiquetas                                 |
+| ----------------------------------- | ---------- | ----------------------------------------- |
+| `agent_evals_case_attempts_total`   | contador   | suite, mode, result                       |
+| `agent_evals_case_duration` (ms)    | histograma | suite, mode                               |
+| `agent_evals_score`                 | histograma | suite, mode, scorer                       |
+| `agent_evals_cost_total` (USD)      | contador   | suite, mode                               |
+| `agent_evals_run_pass_rate`         | gauge      | suite, mode                               |
+| `agent_evals_online_samples_total`  | contador   | suite, result                             |
+| `agent_evals_online_score`          | histograma | suite, scorer                             |
+| `agent_evals_production_health`     | gauge      | suite (0 ok · 1 alerta · -1 sin datos)    |
+| `agent_evals_review_verdicts_total` | contador   | suite, reason, agreement (agree/disagree) |
 
 - **Alertas de ejemplo**: `ops/prometheus/alerts.yml`. Una usa el drift que calcula la plataforma; otra calcula el pass rate online en Prometheus a partir de los contadores; la tercera vigila la última corrida de evals.
 - **Demo**: `pnpm demo:traffic` envía 60 muestras del agente estable y 50 de la versión regresiva, en temporada de gripe (más consultas médicas). El estado pasa a `alert` y Prometheus dispara `AgentProductionDrift`.
 
 En producción, protege `/metrics` por red o con autenticación.
 
+### Revisión humana (human-in-the-loop)
+
+Ningún evaluador automático es la verdad. La sección `review:` de la suite arma una **cola priorizada** del tráfico de producción, que se etiqueta como correcta/incorrecta en el dashboard ("Revisión humana"), por API o con `agent-evals review`:
+
+1. **Reprobadas** por los scorers online: ¿falló el agente o el evaluador?
+2. **Dudosas**: un juez a menos de `borderlineMargin` de su umbral.
+3. **Auditoría aleatoria** de las aprobadas (`auditRate`). La selección es un hash determinista del id, así nadie elige qué auditar.
+
+Con las etiquetas se calcula:
+
+- **Acuerdo humano-automático** (acuerdo, kappa, falsos aprobados/reprobados) sobre todo lo revisado. La cola sobre-representa fallos, así que es el acuerdo "en los casos difíciles".
+- **Tasa de fugas**: respuestas aprobadas automáticamente que una persona reprueba, medida **solo en la auditoría aleatoria** (la única muestra sin sesgo), con intervalo de Wilson al 95%. El gate `max_escape_rate` queda `skipped` hasta tener `minAuditSamples` auditorías; `review stats` sale con 1 si lo supera.
+- **Exportar a calibración**: cada muestra revisada se agrega a `evals/calibration/*.jsonl` como `rev-<sampleId>` (idempotente). Así los desacuerdos reales de producción entran a la meta-evaluación del juez (`calibrate`). Commitea ese diff como cualquier cambio de dataset.
+
+Una etiqueta se puede corregir; la corrección conserva el motivo original, para no sacar una auditoría de la estimación. El contador `agent_evals_review_verdicts_total` lo emite el servidor (dashboard/API); las etiquetas hechas con la CLI se guardan igual y cuentan en `review stats`, pero no en ese contador. La API no tiene autenticación: `reviewer` es declarativo (en producción, ponla detrás de tu SSO). Ejemplos: [`examples/04-revision-humana/`](examples/04-revision-humana).
+
 ## API
 
-| Método | Ruta                                     | Descripción                                                   |
-| ------ | ---------------------------------------- | ------------------------------------------------------------- |
-| GET    | `/healthz`, `/api/config`, `/api/suites` | Salud, modo y suites                                          |
-| POST   | `/api/suites/:suite/runs`                | Lanza una corrida (`{variant, tags, trials}` → 202 + `runId`) |
-| GET    | `/api/runs[?suite=]`, `/api/runs/:id`    | Corridas                                                      |
-| GET    | `/api/runs/:id/compare`                  | Reporte de regresión vs baseline                              |
-| POST   | `/api/runs/:id/baseline`                 | Promueve a baseline (`{force}` si no pasa los gates)          |
-| GET    | `/api/suites/:suite/trends?mode=`        | Pass rate y score por scorer por corrida                      |
-| GET    | `/api/production/health[?suite=]`        | Drift en producción (ok / alert / insufficient_data)          |
-| GET    | `/metrics`                               | Métricas OTel en formato Prometheus                           |
-| POST   | `/api/suites/:suite/calibration`         | Calibra el juez contra etiquetas humanas                      |
-| POST   | `/api/production/samples`                | Evalúa una interacción real                                   |
-| GET    | `/api/production/samples`                | Muestras evaluadas                                            |
-| POST   | `/api/production/samples/:id/promote`    | Convierte la muestra en caso del dataset                      |
+| Método | Ruta                                             | Descripción                                                          |
+| ------ | ------------------------------------------------ | -------------------------------------------------------------------- |
+| GET    | `/healthz`, `/api/config`, `/api/suites`         | Salud, modo y suites                                                 |
+| POST   | `/api/suites/:suite/runs`                        | Lanza una corrida (`{variant, tags, trials}` → 202 + `runId`)        |
+| GET    | `/api/runs[?suite=]`, `/api/runs/:id`            | Corridas                                                             |
+| GET    | `/api/runs/:id/compare`                          | Reporte de regresión vs baseline                                     |
+| POST   | `/api/runs/:id/baseline`                         | Promueve a baseline (`{force}` si no pasa los gates)                 |
+| GET    | `/api/suites/:suite/trends?mode=`                | Pass rate y score por scorer por corrida                             |
+| GET    | `/api/production/health[?suite=]`                | Drift en producción (ok / alert / insufficient_data)                 |
+| GET    | `/metrics`                                       | Métricas OTel en formato Prometheus                                  |
+| POST   | `/api/suites/:suite/calibration`                 | Calibra el juez contra etiquetas humanas                             |
+| POST   | `/api/production/samples`                        | Evalúa una interacción real                                          |
+| GET    | `/api/production/samples`                        | Muestras evaluadas                                                   |
+| POST   | `/api/production/samples/:id/promote`            | Convierte la muestra en caso del dataset                             |
+| GET    | `/api/suites/:suite/review/queue?limit=&reason=` | Cola de revisión priorizada (`reason`: auto_fail, borderline, audit) |
+| POST   | `/api/production/samples/:id/review`             | Etiqueta humana `{verdict: pass\|fail, reviewer, note?}`             |
+| GET    | `/api/suites/:suite/review/stats`                | Acuerdo humano/automático, fugas (auditoría) y gate                  |
+| POST   | `/api/suites/:suite/review/export`               | Agrega lo revisado al set de calibración del juez                    |
 
 ## CI/CD
 

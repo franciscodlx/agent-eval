@@ -5,13 +5,11 @@ import {
   scoreRegex,
   scoreToolCalls,
 } from '../../domain/scoring/deterministic.js';
-import { scorerName, type ScorerSpec } from '../../domain/suite/suite.js';
+import { DEFAULT_JUDGE_THRESHOLD, scorerName, type ScorerSpec } from '../../domain/suite/suite.js';
 import type { Judge } from '../ports/judge.js';
 import type { Telemetry } from '../ports/telemetry.js';
 import { LlmJudgeScorer } from './llm-judge-scorer.js';
 import type { Scorer } from './scorer.js';
-
-const DEFAULT_JUDGE_THRESHOLD = 0.75;
 
 const sync = (name: string, reusableOnline: boolean, fn: Scorer['score']): Scorer => ({
   name,

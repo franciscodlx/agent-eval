@@ -42,10 +42,8 @@ export class FileSuiteRepository implements SuiteRepository {
     if (!suite.calibration) {
       throw new DomainError(`La suite '${suite.name}' no declara 'calibration'`, 'no_calibration');
     }
-    const suitePath = this.suitePaths.get(suite.name);
-    const base = suitePath === undefined ? this.dir : dirname(suitePath);
     const examples = await readJsonl(
-      resolve(base, suite.calibration.dataset),
+      this.calibrationPath(suite, suite.calibration.dataset),
       CalibrationExampleSchema,
       'invalid_calibration',
     );
@@ -65,6 +63,21 @@ export class FileSuiteRepository implements SuiteRepository {
       throw new DomainError(`El caso '${evalCase.id}' ya existe`, 'duplicate_case');
     }
     await appendFile(this.datasetPath(suite), `${JSON.stringify(EvalCaseSchema.parse(evalCase))}\n`, 'utf8');
+  }
+
+  async appendCalibration(suite: SuiteDefinition, examples: readonly CalibrationExample[]): Promise<void> {
+    if (examples.length === 0) return;
+    const existing = new Set((await this.loadCalibration(suite)).map((e) => e.id));
+    const clash = examples.find((e) => existing.has(e.id));
+    if (clash) throw new DomainError(`El ejemplo '${clash.id}' ya existe`, 'duplicate_example');
+    const lines = examples.map((e) => JSON.stringify(CalibrationExampleSchema.parse(e))).join('\n');
+    // loadCalibration ya validó que la suite declara `calibration`.
+    await appendFile(this.calibrationPath(suite, suite.calibration?.dataset ?? ''), `${lines}\n`, 'utf8');
+  }
+
+  private calibrationPath(suite: SuiteDefinition, dataset: string): string {
+    const suitePath = this.suitePaths.get(suite.name);
+    return resolve(suitePath === undefined ? this.dir : dirname(suitePath), dataset);
   }
 
   private datasetPath(suite: SuiteDefinition): string {

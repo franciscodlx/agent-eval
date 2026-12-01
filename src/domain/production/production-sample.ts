@@ -1,4 +1,5 @@
 import type { ToolCall } from '../agent/agent-output.js';
+import type { HumanReview } from '../review/review.js';
 import type { Score } from '../scoring/score.js';
 
 /**
@@ -17,4 +18,6 @@ export interface ProductionSample {
   readonly scores: readonly Score[];
   readonly passed: boolean;
   readonly promotedCaseId?: string;
+  /** Etiqueta humana (la verdad de referencia); la última revisión prevalece. */
+  readonly review?: HumanReview;
 }

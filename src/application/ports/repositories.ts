@@ -24,10 +24,13 @@ export interface SuiteRepository {
   appendCase(suite: SuiteDefinition, evalCase: EvalCase): Promise<void>;
   /** Ejemplos etiquetados por humanos (`suite.calibration.dataset`). */
   loadCalibration(suite: SuiteDefinition): Promise<CalibrationExample[]>;
+  /** Agrega ejemplos etiquetados al set de calibración (los ids deben ser nuevos). */
+  appendCalibration(suite: SuiteDefinition, examples: readonly CalibrationExample[]): Promise<void>;
 }
 
 export interface SampleRepository {
   save(sample: ProductionSample): Promise<void>;
   findById(id: string): Promise<ProductionSample | null>;
+  /** Más recientes primero. */
   list(filter?: { suite?: string; limit?: number }): Promise<ProductionSample[]>;
 }

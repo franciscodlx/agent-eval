@@ -8,6 +8,7 @@ import { CompareWithBaseline } from '../../src/application/use-cases/compare-wit
 import { ProductionSamples } from '../../src/application/use-cases/production-samples.js';
 import { PromoteBaseline } from '../../src/application/use-cases/promote-baseline.js';
 import { QueryRuns } from '../../src/application/use-cases/query-runs.js';
+import { ReviewProduction } from '../../src/application/use-cases/review-production.js';
 import { RunSuite } from '../../src/application/use-cases/run-suite.js';
 import type { AgentOutput } from '../../src/domain/agent/agent-output.js';
 import type { CalibrationExample } from '../../src/domain/calibration/calibration.js';
@@ -100,6 +101,9 @@ export class RecordingMetrics implements EvalMetrics {
   productionHealth(data: Parameters<EvalMetrics['productionHealth']>[0]): void {
     this.events.push({ type: 'productionHealth', data });
   }
+  sampleReviewed(data: Parameters<EvalMetrics['sampleReviewed']>[0]): void {
+    this.events.push({ type: 'sampleReviewed', data });
+  }
 }
 
 export const demoSuite: SuiteDefinition = {
@@ -115,6 +119,7 @@ export const demoSuite: SuiteDefinition = {
   concurrency: 2,
   calibration: { dataset: 'demo-cal.jsonl', minAgreement: 0.8, maxFalsePassRate: 0 },
   monitoring: { window: 10, minSamples: 5, minPassRate: 0.8, maxPassRateDrop: 0.2 },
+  review: { auditRate: 0.5, borderlineMargin: 0.05, maxEscapeRate: 0.2, minAuditSamples: 2 },
 };
 
 /** 2 respuestas buenas y 2 malas según humanos. */
@@ -186,6 +191,7 @@ export function buildTestApp(
     queries: new QueryRuns(runs, suites, baselines),
     samples: new ProductionSamples(suites, samples, scorers, telemetry, clock, ids, metrics),
     monitor: new MonitorProduction(suites, samples, metrics),
+    review: new ReviewProduction(suites, samples, clock, metrics),
     calibrateJudge: new CalibrateJudge({ suites, scorers, judge, telemetry, mode: 'offline' }),
     traceUrl: (id) => `http://jaeger/trace/${id}`,
   };

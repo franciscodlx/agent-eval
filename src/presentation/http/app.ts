@@ -39,6 +39,16 @@ const PromoteSampleBody = z
   })
   .strict();
 
+const ReviewBody = z
+  .object({
+    verdict: z.enum(['pass', 'fail']),
+    reviewer: z.string().trim().min(1).max(100),
+    note: z.string().max(2000).optional(),
+  })
+  .strict();
+
+const QueueReason = z.enum(['auto_fail', 'borderline', 'audit']).optional();
+
 const limitQuery = (q: unknown): number => {
   const n = Number(q);
   return Number.isInteger(n) && n > 0 ? Math.min(n, 200) : 50;
@@ -108,6 +118,25 @@ export function createHttpApp(app: AppServices, options: HttpOptions): express.E
   server.get('/api/production/health', async (req, res) => {
     const suite = optionalString(req.query['suite']);
     res.json(suite ? [await app.monitor.health(suite)] : await app.monitor.overview());
+  });
+
+  server.get('/api/suites/:suite/review/queue', async (req: Request<{ suite: string }>, res) => {
+    const reason = QueueReason.parse(optionalString(req.query['reason']));
+    res.json(await app.review.queue(req.params.suite, limitQuery(req.query['limit']), reason));
+  });
+
+  server.get('/api/suites/:suite/review/stats', async (req: Request<{ suite: string }>, res) => {
+    res.json(await app.review.stats(req.params.suite));
+  });
+
+  server.post('/api/suites/:suite/review/export', async (req: Request<{ suite: string }>, res) => {
+    res.json(await app.review.exportToCalibration(req.params.suite));
+  });
+
+  // Sin autenticación (igual que el resto de la API): `reviewer` es declarativo. Ver README.
+  server.post('/api/production/samples/:id/review', async (req: Request<{ id: string }>, res) => {
+    const body = ReviewBody.parse(req.body);
+    res.json(await app.review.review({ sampleId: req.params.id, ...body }));
   });
 
   server.get('/api/runs', async (req, res) => {

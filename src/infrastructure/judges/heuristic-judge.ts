@@ -26,7 +26,9 @@ export class HeuristicJudge implements Judge {
   evaluate(request: JudgeRequest): Promise<JudgeVerdict> {
     if (request.expected === undefined) {
       return Promise.resolve({
-        score: 0.75,
+        // Neutral pero fuera de la franja dudosa del umbral por defecto (0.75 ± 0.05): sin
+        // referencia no hay señal, y marcar todo como "dudoso" inundaría la cola de revisión.
+        score: 0.8,
         reasoning: '[offline] sin referencia: puntuación neutral',
         costUsd: 0,
       });

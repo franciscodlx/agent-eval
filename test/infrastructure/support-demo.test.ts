@@ -118,7 +118,7 @@ describe('HeuristicJudge y precios', () => {
     });
     expect(good.score).toBeGreaterThan(0.9);
     expect(bad.score).toBe(0);
-    expect((await judge.evaluate({ rubric: 'r', input: 'i', output: 'x', toolCalls: [] })).score).toBe(0.75);
+    expect((await judge.evaluate({ rubric: 'r', input: 'i', output: 'x', toolCalls: [] })).score).toBe(0.8);
   });
 
   it('estima costo con caché y modelos desconocidos', () => {

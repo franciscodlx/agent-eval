@@ -10,6 +10,8 @@ Plataforma de evals y observabilidad de agentes (Node 22 + TypeScript estricto, 
 - `docker compose up -d --build` — dashboard :7500 + Jaeger :16686 (OTLP :4318) + Prometheus :9090.
 - `pnpm demo:traffic` — simula tráfico de producción sano y luego degradado (dispara el drift).
 - `pnpm evals monitor [<suite>]` — drift en producción (exit 1 = alerta).
+- `pnpm evals review queue|stats|export <suite>` · `review label <sampleId> pass|fail --reviewer <r>` — revisión humana (stats: exit 1 = fugas sobre el máximo).
+- `examples/` — archivos de prueba por iteración (`.http`, payloads JSON, `demo.sh`).
 - `pnpm dev` — servidor con recarga.
 
 ## Reglas
@@ -23,4 +25,5 @@ Plataforma de evals y observabilidad de agentes (Node 22 + TypeScript estricto, 
 - Modelos por defecto: `claude-opus-5-5` para el agente y el juez (configurables por env). Las llamadas usan `fallbacks: 'default'` (beta `server-side-fallback-2026-07-01`).
 - Prosa y comentarios en español; identificadores en inglés.
 - Puertos ocupados en esta máquina: 4000 (otro proceso) y 7400/7401/7432 (mcp-gateway). Este proyecto usa 7500 (app), 16686/4318 (Jaeger) y 9090 (Prometheus).
+- Revisión humana: la tasa de fugas solo se estima con la auditoría aleatoria (`reason: audit`); no mezcles muestras de la cola priorizada en esa estimación. La exportación a calibración escribe en `evals/calibration/` (se commitea).
 - Métricas: un evento nuevo se añade al puerto `EvalMetrics` (application) y se implementa en `infrastructure/telemetry/metrics.ts`. Los nombres siguen `agent_evals.*`; no uses etiquetas de alta cardinalidad (ids de caso, de corrida o de traza): eso va en las trazas.

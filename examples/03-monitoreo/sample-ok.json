@@ -1,0 +1,8 @@
+{
+  "suite": "support-agent",
+  "input": "¿Dónde está mi pedido ORD-1002?",
+  "output": "Tu pedido ORD-1002 está en camino y llegará en aproximadamente 2 días.",
+  "toolCalls": [{ "name": "get_order_status", "input": { "order_id": "ORD-1002" } }],
+  "latencyMs": 820,
+  "metadata": { "channel": "web", "source": "examples" }
+}

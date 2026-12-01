@@ -48,7 +48,7 @@ export class InMemorySuiteRepository implements SuiteRepository {
   constructor(
     private readonly suites: readonly SuiteDefinition[],
     datasets: Record<string, readonly EvalCase[]>,
-    private readonly calibration: Record<string, readonly CalibrationExample[]> = {},
+    private readonly calibration: Record<string, CalibrationExample[]> = {},
   ) {
     for (const [name, list] of Object.entries(datasets)) this.cases.set(name, [...list]);
   }
@@ -68,6 +68,11 @@ export class InMemorySuiteRepository implements SuiteRepository {
   }
   loadCalibration(suite: SuiteDefinition): Promise<CalibrationExample[]> {
     return Promise.resolve([...(this.calibration[suite.calibration?.dataset ?? ''] ?? [])]);
+  }
+  appendCalibration(suite: SuiteDefinition, examples: readonly CalibrationExample[]): Promise<void> {
+    const key = suite.calibration?.dataset ?? '';
+    this.calibration[key] = [...(this.calibration[key] ?? []), ...examples];
+    return Promise.resolve();
   }
 }
 

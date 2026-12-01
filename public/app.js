@@ -557,7 +557,18 @@ async function renderSamples() {
               ),
             ),
         ),
-        h('td', {}, badge(s.passed ? 'ok' : 'revisar', s.passed ? 'pass' : 'fail')),
+        h(
+          'td',
+          {},
+          badge(s.passed ? 'ok' : 'revisar', s.passed ? 'pass' : 'fail'),
+          s.review
+            ? h(
+                'div',
+                { class: 'muted', title: s.review.note ?? '' },
+                `humano: ${s.review.verdict === 'pass' ? '✔' : '✖'} (${s.review.reviewer})`,
+              )
+            : null,
+        ),
         h(
           'td',
           {},
@@ -589,11 +600,195 @@ async function renderSamples() {
   );
 }
 
+const REASON = {
+  auto_fail: ['reprobada', 'fail'],
+  borderline: ['dudosa', 'warn'],
+  audit: ['auditoría', 'skipped'],
+  manual: ['manual', 'skipped'],
+};
+const REVIEWER_KEY = 'agent-evals.reviewer';
+
+/** Preferencia por visitante: si el almacenamiento no está disponible, simplemente no se recuerda. */
+const storage = {
+  get: (k) => {
+    try {
+      return localStorage.getItem(k) ?? '';
+    } catch {
+      return '';
+    }
+  },
+  set: (k, v) => {
+    try {
+      localStorage.setItem(k, v);
+    } catch {
+      /* sin persistencia */
+    }
+  },
+};
+
+const scoreList = (scores) =>
+  h(
+    'ul',
+    { class: 'scores' },
+    ...scores
+      .filter((x) => !x.skipped)
+      .map((x) =>
+        h(
+          'li',
+          { title: x.reason, class: x.passed ? 'pass' : 'fail' },
+          `${x.passed ? '✔' : '✖'} ${x.scorer} ${x.value.toFixed(2)}`,
+        ),
+      ),
+  );
+
+function reviewItem(suiteName, { sample, reason }) {
+  const [label, cls] = REASON[reason];
+  const noteId = `note-${sample.id}`;
+  const submit = (verdict) => async (event) => {
+    const reviewer = document.getElementById('reviewer');
+    if (!reviewer.reportValidity()) return;
+    const form = event.currentTarget.closest('article');
+    for (const b of form.querySelectorAll('button')) b.disabled = true;
+    try {
+      await api(`/api/production/samples/${encodeURIComponent(sample.id)}/review`, {
+        method: 'POST',
+        body: JSON.stringify({
+          verdict,
+          reviewer: reviewer.value,
+          ...(form.querySelector('textarea').value.trim() && { note: form.querySelector('textarea').value }),
+        }),
+      });
+      document.getElementById('review-status').textContent =
+        `${sample.id} etiquetada ${verdict === 'pass' ? 'correcta' : 'incorrecta'}` +
+        ((verdict === 'pass') === sample.passed ? '' : ' · discrepa del veredicto automático');
+      await Promise.all([renderReview(), renderSamples()]);
+    } catch (error) {
+      alert(error.message);
+      for (const b of form.querySelectorAll('button')) b.disabled = false;
+    }
+  };
+  return h(
+    'article',
+    { class: 'card review-item', 'aria-label': `Muestra ${sample.id}` },
+    h(
+      'header',
+      { class: 'review-head' },
+      badge(label, cls),
+      ' ',
+      h('code', {}, sample.id),
+      h('span', { class: 'muted' }, ` · ${date(sample.receivedAt)} · ${suiteName}`),
+      ' ',
+      traceLink(sample.traceId),
+    ),
+    h('p', { class: 'qa-label' }, 'Pregunta'),
+    h('p', { class: 'qa' }, sample.input),
+    h('p', { class: 'qa-label' }, 'Respuesta del agente'),
+    h('p', { class: 'qa' }, sample.output),
+    scoreList(sample.scores),
+    h('label', { for: noteId, class: 'qa-label' }, 'Nota (opcional): por qué'),
+    h('textarea', { id: noteId, rows: 2, maxlength: 2000 }),
+    h(
+      'div',
+      { class: 'actions' },
+      h('button', { class: 'button', type: 'button', onclick: submit('pass') }, '✔ Correcta'),
+      h('button', { class: 'button danger', type: 'button', onclick: submit('fail') }, '✖ Incorrecta'),
+    ),
+  );
+}
+
+function reviewStatsCard(stats) {
+  const a = stats.agreement;
+  const e = stats.escape;
+  const gate = stats.gates[0];
+  const exportToCalibration = async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const r = await api(`/api/suites/${encodeURIComponent(stats.suite)}/review/export`, { method: 'POST' });
+      document.getElementById('review-status').textContent =
+        `${r.added} ejemplo(s) agregados al set de calibración de ${r.suite} (${r.alreadyExported} ya estaban). ` +
+        'Usa "Calibrar juez" para medirlo.';
+    } catch (error) {
+      alert(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  };
+  return h(
+    'article',
+    { class: 'card' },
+    h('h3', {}, stats.suite, ' ', badge(gate.status, gate.status)),
+    h(
+      'dl',
+      { class: 'kv' },
+      h('dt', {}, 'Revisadas / pendientes'),
+      h('dd', {}, `${stats.reviewed} / ${stats.pending}`),
+      h('dt', {}, 'Acuerdo humano-automático'),
+      h('dd', {}, `${pct(a.n ? a.agreement : null)} · kappa ${a.kappa?.toFixed(2) ?? '—'}`),
+      h('dt', {}, 'Falsos aprobados / reprobados'),
+      h('dd', {}, `${a.falsePass} / ${a.falseFail}`),
+      h('dt', {}, 'Fugas (auditoría)'),
+      h(
+        'dd',
+        {},
+        `${e.escaped}/${e.n} = ${pct(e.rate)}`,
+        e.interval
+          ? h('span', { class: 'muted' }, ` IC95% ${pct(e.interval.low)}–${pct(e.interval.high)}`)
+          : null,
+      ),
+    ),
+    h('p', { class: 'muted' }, h('code', {}, gate.gate), ' ', gate.message),
+    h(
+      'div',
+      { class: 'actions' },
+      h(
+        'button',
+        {
+          class: 'button ghost',
+          type: 'button',
+          onclick: exportToCalibration,
+          disabled: stats.reviewed === 0,
+        },
+        'Exportar a calibración',
+      ),
+    ),
+  );
+}
+
+async function renderReview() {
+  const suites = state.suites.map((o) => o.suite.name);
+  const data = await Promise.all(
+    suites.map(async (name) => {
+      const base = `/api/suites/${encodeURIComponent(name)}/review`;
+      const reason = document.getElementById('review-reason').value;
+      const [stats, queue] = await Promise.all([
+        api(`${base}/stats`),
+        api(`${base}/queue?limit=6${reason ? `&reason=${reason}` : ''}`),
+      ]);
+      return { name, stats, queue };
+    }),
+  );
+  document
+    .getElementById('review')
+    .replaceChildren(
+      ...data.map(({ name, stats, queue }) =>
+        h(
+          'div',
+          { class: 'review-suite' },
+          reviewStatsCard(stats),
+          queue.length === 0
+            ? h('p', { class: 'muted' }, 'Cola vacía: no hay muestras pendientes de revisión.')
+            : h('div', { class: 'review-queue' }, ...queue.map((item) => reviewItem(name, item))),
+        ),
+      ),
+    );
+}
+
 async function refresh() {
   [state.suites, state.runs] = await Promise.all([api('/api/suites'), api('/api/runs?limit=50')]);
   renderSuites();
   renderRuns();
-  await Promise.all([renderHealth(), renderSamples()]);
+  await Promise.all([renderHealth(), renderReview(), renderSamples()]);
   const running = state.runs.some((r) => r.status === 'running');
   document.getElementById('runs-status').textContent = running ? 'Hay corridas en curso… (actualizando)' : '';
   clearTimeout(state.polling);
@@ -601,6 +796,10 @@ async function refresh() {
 }
 
 async function init() {
+  const reviewer = document.getElementById('reviewer');
+  reviewer.value = storage.get(REVIEWER_KEY);
+  reviewer.addEventListener('change', () => storage.set(REVIEWER_KEY, reviewer.value.trim()));
+  document.getElementById('review-reason').addEventListener('change', () => renderReview());
   state.config = await api('/api/config');
   const mode = document.getElementById('mode');
   mode.textContent = `modo ${state.config.mode}`;

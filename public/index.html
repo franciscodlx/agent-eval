@@ -66,6 +66,31 @@
         <div id="health" class="cards"></div>
       </section>
 
+      <section aria-labelledby="review-title">
+        <div class="section-head">
+          <h2 id="review-title">Revisión humana</h2>
+          <label class="reviewer-field"
+            >Mostrar
+            <select id="review-reason">
+              <option value="">todas por prioridad</option>
+              <option value="auto_fail">reprobadas</option>
+              <option value="borderline">dudosas</option>
+              <option value="audit">auditoría aleatoria</option>
+            </select>
+          </label>
+          <label class="reviewer-field"
+            >Revisa
+            <input id="reviewer" name="reviewer" autocomplete="name" placeholder="tu nombre" required />
+          </label>
+        </div>
+        <p class="muted">
+          Cola priorizada: reprobadas → dudosas (juez cerca del umbral) → auditoría aleatoria de aprobadas.
+          Solo la auditoría estima sin sesgo cuántas respuestas malas se escapan.
+        </p>
+        <p id="review-status" class="muted" role="status" aria-live="polite"></p>
+        <div id="review"></div>
+      </section>
+
       <section aria-labelledby="samples-title">
         <div class="section-head">
           <h2 id="samples-title">Producción (evaluación online)</h2>

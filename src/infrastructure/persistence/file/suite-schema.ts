@@ -111,5 +111,14 @@ export const SuiteSchema = z
       })
       .strict()
       .optional(),
+    review: z
+      .object({
+        auditRate: ratio.optional(),
+        borderlineMargin: ratio.optional(),
+        maxEscapeRate: ratio.optional(),
+        minAuditSamples: z.number().int().min(1).optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();

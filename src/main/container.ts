@@ -9,6 +9,7 @@ import { CompareWithBaseline } from '../application/use-cases/compare-with-basel
 import { ProductionSamples } from '../application/use-cases/production-samples.js';
 import { PromoteBaseline } from '../application/use-cases/promote-baseline.js';
 import { QueryRuns } from '../application/use-cases/query-runs.js';
+import { ReviewProduction } from '../application/use-cases/review-production.js';
 import { RunSuite } from '../application/use-cases/run-suite.js';
 import { DefaultAgentResolver } from '../infrastructure/agents/agent-resolver.js';
 import { ClaudeJudge } from '../infrastructure/judges/claude-judge.js';
@@ -98,6 +99,7 @@ export function buildContainer(config: Config, logger: Logger): Container {
       metrics.recorder,
     ),
     monitor: new MonitorProduction(suites, samples, metrics.recorder),
+    review: new ReviewProduction(suites, samples, systemClock, metrics.recorder),
     calibrateJudge: new CalibrateJudge({ suites, scorers, judge, telemetry, mode: config.mode }),
     ...(traceUi && { traceUrl: (traceId: string) => `${traceUi}/trace/${traceId}` }),
   };

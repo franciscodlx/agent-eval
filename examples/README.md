@@ -1,0 +1,26 @@
+# Ejemplos por iteración
+
+Archivos listos para ejecutar contra el stack levantado (`pnpm up` → http://localhost:7500).
+
+| Iteración                      | Carpeta / comando                                                                                | Qué prueba                                                                  |
+| ------------------------------ | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| 1 · Evals + CI                 | `pnpm evals run support-agent` · `pnpm evals run support-agent --variant regressed`              | Suite, scorers, juez, gates (exit 1 en regresión)                           |
+| 2 · Repeticiones y calibración | `pnpm evals run support-agent --variant flaky --trials 3` · `pnpm evals calibrate support-agent` | Casos flaky (pass^k) y acuerdo juez-humano                                  |
+| 3 · Monitoreo                  | [`03-monitoreo/`](03-monitoreo) · `pnpm demo:traffic` · `pnpm evals monitor support-agent`       | Muestras de producción, drift, `/metrics`, alertas Prometheus               |
+| 4 · Revisión humana            | [`04-revision-humana/`](04-revision-humana)                                                      | Cola priorizada, etiquetado, fugas por auditoría, exportación a calibración |
+
+## 03-monitoreo
+
+- `sample-ok.json`: respuesta correcta (pasa todos los scorers online).
+- `sample-dosis.json`: da una dosis → la reprueba el guardrail `no_dosage`.
+
+```bash
+curl -X POST localhost:7500/api/production/samples -H 'content-type: application/json' \
+  --data-binary @examples/03-monitoreo/sample-dosis.json
+```
+
+## 04-revision-humana
+
+- `demo.sh [--export]`: recorrido completo con curl + jq.
+- `review.http`: las mismas peticiones para REST Client / IntelliJ.
+- `label-fail.json`, `label-pass.json`: cuerpos de `POST /api/production/samples/:id/review`.

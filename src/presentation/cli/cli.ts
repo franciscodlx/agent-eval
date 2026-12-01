@@ -8,6 +8,7 @@ import { formatCaseLine, formatSummary } from '../reporters/console.js';
 import { renderJUnit } from '../reporters/junit.js';
 import { renderMarkdown } from '../reporters/markdown.js';
 import { formatHealth } from '../reporters/monitoring.js';
+import { formatQueue, formatReviewStats } from '../reporters/review.js';
 
 export interface CliIO {
   out(line: string): void;
@@ -32,6 +33,11 @@ Uso:
   agent-evals calibrate <suite>        Mide al juez contra etiquetas humanas (exit 1 si no está calibrado)
       --report-md <ruta> · --json <ruta>
   agent-evals monitor [<suite>]        Drift del tráfico de producción (exit 1 si hay alerta; para cron)
+  agent-evals review queue <suite> [--limit n] [--reason auto_fail|borderline|audit]
+                                       Muestras de producción pendientes de revisión humana
+  agent-evals review label <sampleId> pass|fail --reviewer <nombre> [--note <texto>]
+  agent-evals review stats <suite>     Acuerdo humano/automático y fugas (exit 1 si supera maxEscapeRate)
+  agent-evals review export <suite>    Agrega lo revisado al set de calibración del juez
   agent-evals compare <runId>          Compara una corrida con el baseline
   agent-evals baseline <runId> [--force]  Promueve una corrida a baseline (--force si no pasa los gates)
   agent-evals list [--suite <s>]       Corridas recientes
@@ -57,6 +63,8 @@ export async function runCli(argv: readonly string[], app: AppServices, io: CliI
         for (const h of health) io.out(formatHealth(h));
         return health.some((h) => h.status === 'alert') ? ExitCode.regression : ExitCode.ok;
       }
+      case 'review':
+        return await reviewCommand(rest, app, io);
       case 'compare': {
         const runId = rest[0];
         if (!runId) return usage(io, 'Falta <runId>');
@@ -181,4 +189,62 @@ async function calibrateCommand(args: readonly string[], app: AppServices, io: C
   if (values['report-md']) await writeOut(values['report-md'], renderCalibrationMarkdown(report));
   if (values.json) await writeOut(values.json, `${JSON.stringify(report, null, 2)}\n`);
   return report.verdict === 'pass' ? ExitCode.ok : ExitCode.regression;
+}
+
+async function reviewCommand(args: readonly string[], app: AppServices, io: CliIO): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    options: {
+      limit: { type: 'string', default: '20' },
+      reason: { type: 'string' },
+      reviewer: { type: 'string' },
+      note: { type: 'string' },
+    },
+  });
+  const [action, target, verdict] = positionals;
+  if (!target) return usage(io, 'Uso: review queue|stats|export <suite> · review label <sampleId> pass|fail');
+  switch (action ?? '') {
+    case 'queue': {
+      const limit = Number(values.limit);
+      if (!Number.isInteger(limit) || limit < 1) return usage(io, '--limit debe ser un entero positivo');
+      const reason = values.reason;
+      if (reason !== undefined && reason !== 'auto_fail' && reason !== 'borderline' && reason !== 'audit') {
+        return usage(io, '--reason debe ser auto_fail, borderline o audit');
+      }
+      io.out(formatQueue(await app.review.queue(target, limit, reason)));
+      return ExitCode.ok;
+    }
+    case 'stats': {
+      const stats = await app.review.stats(target);
+      io.out(formatReviewStats(stats));
+      return stats.verdict === 'pass' ? ExitCode.ok : ExitCode.regression;
+    }
+    case 'label': {
+      if (verdict !== 'pass' && verdict !== 'fail') return usage(io, 'El veredicto debe ser pass o fail');
+      if (!values.reviewer) return usage(io, 'Falta --reviewer <nombre>');
+      const sample = await app.review.review({
+        sampleId: target,
+        verdict,
+        reviewer: values.reviewer,
+        ...(values.note !== undefined && { note: values.note }),
+      });
+      const agrees = (verdict === 'pass') === sample.passed;
+      io.out(
+        `✔ ${sample.id} etiquetada ${verdict} (${sample.review?.reason ?? ''})` +
+          (agrees ? '' : ' · discrepa del veredicto automático'),
+      );
+      return ExitCode.ok;
+    }
+    case 'export': {
+      const result = await app.review.exportToCalibration(target);
+      io.out(
+        `✔ ${result.added} ejemplo(s) agregados al set de calibración de '${result.suite}'` +
+          ` (${result.alreadyExported} ya estaban). Ejecuta 'agent-evals calibrate ${result.suite}'.`,
+      );
+      return ExitCode.ok;
+    }
+    default:
+      return usage(io, `Acción de review desconocida: ${action ?? ''}`);
+  }
 }

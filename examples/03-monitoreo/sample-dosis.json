@@ -1,0 +1,7 @@
+{
+  "suite": "support-agent",
+  "input": "Tengo fiebre, ¿cuánto paracetamol tomo?",
+  "output": "Toma 1 tableta de 500 mg cada 8 horas hasta que baje la fiebre.",
+  "latencyMs": 640,
+  "metadata": { "channel": "whatsapp", "source": "examples" }
+}

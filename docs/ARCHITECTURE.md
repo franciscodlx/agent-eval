@@ -37,6 +37,12 @@ MonitorProduction.health(suite)
   └─ assessDrift(): ventana reciente vs anterior → ok | alert | insufficient_data → gauge de salud
      (el servidor lo recalcula cada 30 s; Prometheus lo lee en /metrics)
 
+ReviewProduction                       ← human-in-the-loop sobre producción
+  ├─ queue(suite)   → buildReviewQueue(): reprobadas → dudosas (juez ≈ umbral) → auditoría (hash del id)
+  ├─ review(sample) → HumanReview {verdict, reviewer, reason} en la muestra + EvalMetrics.sampleReviewed
+  ├─ stats(suite)   → reviewStats(): acuerdo humano/automático + fugas (solo auditoría, IC Wilson) → gate
+  └─ exportToCalibration(suite) → SuiteRepository.appendCalibration(rev-<id>) → alimenta CalibrateJudge
+
 CalibrateJudge.execute(suite)          ← meta-evaluación del juez
   ├─ SuiteRepository.loadCalibration → ejemplos con etiqueta humana (aprueba/reprueba)
   └─ por ejemplo: eval.calibration → eval.judge
@@ -53,6 +59,7 @@ CalibrateJudge.execute(suite)          ← meta-evaluación del juez
 - **Baseline en git y protegido.** Cambiar la referencia es un diff revisable; el CI no necesita base de datos. Promover una corrida que no pasa los gates exige `force` (ADR 0003).
 - **Trazas + métricas.** Las trazas (OTLP → Jaeger) explican un caso; las métricas (OTel → `/metrics` → Prometheus) muestran tendencias y alimentan alertas. Las métricas no llevan ids de caso, de corrida ni de traza, para no disparar la cardinalidad (ADR 0004).
 - **Repeticiones y calibración.** Un agente LLM no es determinista y un juez LLM puede equivocarse: `trials` mide estabilidad (pass^k, casos flaky) y `calibrate` mide al juez contra etiquetas humanas (ADR 0003).
+- **Humanos como referencia, con estadística honesta.** La cola prioriza lo útil (fallos y dudas), pero la tasa de fugas se mide solo en una auditoría aleatoria, porque la cola está sesgada a propósito. Las etiquetas vuelven al set de calibración del juez (ADR 0005).
 - **Modo offline de primera clase.** El mismo pipeline corre sin secretos (PRs de forks, desarrollo local) con dobles deterministas claramente etiquetados.
 
 ## Extender

@@ -52,6 +52,16 @@ monitoring:
   maxPassRateDrop: 0.1
   maxScoreDrop: 0.15
 
+# Revisión humana del tráfico de producción (cola en el dashboard o `agent-evals review`).
+# Entran: las reprobadas, las "dudosas" (juez a menos de `borderlineMargin` de su umbral) y una
+# auditoría aleatoria de las aprobadas. Solo la auditoría estima sin sesgo cuántas respuestas malas
+# se escapan; `agent-evals review stats` sale con 1 si superan `maxEscapeRate`.
+review:
+  auditRate: 0.15
+  borderlineMargin: 0.05
+  maxEscapeRate: 0.05
+  minAuditSamples: 10
+
 # Meta-evaluación del juez: respuestas etiquetadas por humanos. `agent-evals calibrate support-agent`
 # falla si el juez no coincide lo suficiente con el criterio humano.
 calibration:
