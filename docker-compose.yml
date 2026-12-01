@@ -4,6 +4,8 @@
 #   Dashboard: http://localhost:7500 · Jaeger: http://localhost:16686 · Prometheus: http://localhost:9090
 #
 # Sin ANTHROPIC_API_KEY corre en modo offline (agente y juez deterministas). Con ella → modo live.
+# La API exige clave (AUTH_MODE=api_key). Primera clave de administración:
+#   docker compose exec evals node dist/src/main/cli.js keys create --name admin --roles admin
 
 name: agent-evals
 
@@ -33,6 +35,12 @@ services:
       # En local se exporta el contenido completo para depurar; en producción usar metadata_only.
       OTEL_CONTENT_MODE: content
       TRACE_UI_URL: http://localhost:16686
+      # Seguridad: claves de API con roles (créalas con `agent-evals keys create`). Para desarrollo sin
+      # claves: AUTH_MODE=off docker compose up -d evals (nunca en producción).
+      AUTH_MODE: ${AUTH_MODE:-api_key}
+      # Prometheus scrapea por la red interna del compose; el puerto solo se publica en 127.0.0.1.
+      # En producción: METRICS_PUBLIC=false y una clave con rol viewer en la config de scrape.
+      METRICS_PUBLIC: 'true'
     ports:
       - '127.0.0.1:7500:7500'
     volumes:

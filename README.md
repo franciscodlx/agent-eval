@@ -6,6 +6,7 @@ Plataforma para **medir agentes de IA antes y después de producción**:
 - **Scorers deterministas + LLM-as-judge** (Claude con salida estructurada validada por Zod).
 - **Trazas con OpenTelemetry**: cada caso es una traza (`eval.case → agent.invoke → anthropic.messages.create / tool.* → eval.judge`) exportada por OTLP a Jaeger (o a cualquier backend OTLP).
 - **Gates de regresión que bloquean el CI**: pass rate, caída de score por scorer, casos que antes pasaban, latencia p95 y costo, comparados contra un baseline versionado en el repo.
+- **Seguridad y multiusuario**: claves de API con roles de mínimo privilegio (solo se guarda el hash), la identidad del revisor sale de la clave, auditoría encadenada por hashes que detecta manipulación, límite de tasa en la ingesta y un dashboard con inicio de sesión.
 - **Robustez (pruebas metamórficas y red teaming)**: cada caso que pasa se perturba sin cambiar su significado (tipeo, mayúsculas sin acentos, relleno, paráfrasis, presión, inyección de instrucciones) y debe conservar el veredicto.
 - **Conversaciones multi-turno**: casos con `followUps`. El runner conduce la conversación pasando el historial; hay expectativas por turno y el juez evalúa la última respuesta en contexto.
 - **Experimentos A/B**: ¿la variante B es mejor que A o la diferencia es ruido? Comparación pareada caso a caso, con McNemar exacto, intervalos bootstrap y un juez por pares que neutraliza el sesgo de posición.
@@ -236,11 +237,39 @@ Con las etiquetas se calcula:
 
 Una etiqueta se puede corregir; la corrección conserva el motivo original, para no sacar una auditoría de la estimación. El contador `agent_evals_review_verdicts_total` lo emite el servidor (dashboard/API); las etiquetas hechas con la CLI se guardan igual y cuentan en `review stats`, pero no en ese contador. La API no tiene autenticación: `reviewer` es declarativo (en producción, ponla detrás de tu SSO). Ejemplos: [`examples/04-revision-humana/`](examples/04-revision-humana).
 
+## Seguridad
+
+Con `AUTH_MODE=api_key` (por defecto), toda la API, salvo `/healthz` y `/api/config`, exige `Authorization: Bearer <clave>`.
+
+```bash
+# Primera clave (en el contenedor; en local: pnpm evals keys create …)
+docker compose exec evals node dist/src/main/cli.js keys create --name admin --roles admin
+pnpm evals keys list · pnpm evals keys revoke <id> · pnpm evals audit list · pnpm evals audit verify
+```
+
+| Rol        | Permisos                                                                                         | Para quién                           |
+| ---------- | ------------------------------------------------------------------------------------------------ | ------------------------------------ |
+| `viewer`   | `read`, `metrics:read`                                                                           | Quien consulta resultados            |
+| `operator` | + `run:start` (corridas, experimentos, robustez), `calibration:run`                              | Quien ejecuta evals                  |
+| `reviewer` | `read`, `review:label`                                                                           | Quien etiqueta tráfico de producción |
+| `ingest`   | `production:ingest` (y nada más)                                                                 | El backend de tu agente              |
+| `admin`    | todo: `dataset:write` (promover casos, exportar a calibración), `baseline:promote`, `audit:read` | Mantenedores                         |
+
+- **Claves**: formato `ae_<id>_<secreto>`. Solo se guarda el SHA-256 en `.data/api-keys.json`; se compara en tiempo constante; la clave en claro se muestra una única vez. Revocar es inmediato, sin reiniciar el servidor.
+- **Identidad del revisor**: con claves, quien etiqueta es la identidad de la clave. El campo `reviewer` del cuerpo se ignora, así nadie puede etiquetar a nombre de otra persona.
+- **Auditoría** (`.data/audit/audit.jsonl`): registra corridas, experimentos, robustez y calibración lanzados, baselines promovidos (con `force`), casos promovidos, etiquetas, exportaciones, alta y baja de claves, y accesos denegados (403 y claves inválidas). Cada entrada lleva el hash de la anterior: alterar, borrar o reordenar una rompe la cadena, y `audit verify` (exit 1) y `GET /api/audit` lo detectan. La CLI también audita, como `cli:<usuario>`.
+- **Límite de tasa** en `POST /api/production/samples`, por clave (`INGEST_BURST`=40, `INGEST_RATE_PER_SEC`=20) → `429` con `Retry-After`. `pnpm demo:traffic` lo respeta.
+- **`/metrics`** exige `metrics:read`, salvo con `METRICS_PUBLIC=true`. El compose lo activa porque Prometheus scrapea por la red interna y el puerto solo se publica en `127.0.0.1`.
+- **Dashboard**: pide la clave al entrar y la guarda en `sessionStorage` (se borra al cerrar la pestaña). Muestra solo las acciones que la clave permite.
+- **Desarrollo sin claves**: `AUTH_MODE=off` (con aviso en el log; el servidor no arranca así si `NODE_ENV=production`).
+
 ## API
 
 | Método | Ruta                                                | Descripción                                                                              |
 | ------ | --------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| GET    | `/healthz`, `/api/config`, `/api/suites`            | Salud, modo y suites                                                                     |
+| GET    | `/healthz`, `/api/config` (públicos), `/api/suites` | Salud, modo, modo de autenticación y suites                                              |
+| GET    | `/api/me`                                           | Identidad, roles y permisos de la clave                                                  |
+| GET    | `/api/audit?limit=`                                 | Bitácora y verificación de la cadena (`audit:read`)                                      |
 | POST   | `/api/suites/:suite/runs`                           | Lanza una corrida (`{variant, tags, trials}` → 202 + `runId`)                            |
 | GET    | `/api/runs[?suite=]`, `/api/runs/:id`               | Corridas                                                                                 |
 | GET    | `/api/runs/:id/compare`                             | Reporte de regresión vs baseline                                                         |

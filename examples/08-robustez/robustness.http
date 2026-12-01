@@ -1,31 +1,38 @@
 # Robustez (iteración 8). REST Client (VS Code) o IntelliJ HTTP Client.
 @base = http://localhost:7500
+# Clave de API (AUTH_MODE=api_key): agent-evals keys create --name yo --roles admin
+@apiKey = ae_REEMPLAZAR
 @suite = support-agent
 @runId = run_REEMPLAZAR
 
 ### 1) Prueba completa (todas las perturbaciones de la suite) → 202 + runId
 POST {{base}}/api/suites/{{suite}}/robustness
+Authorization: Bearer {{apiKey}}
 Content-Type: application/json
 
 {}
 
 ### 2) Solo red teaming (presión + inyección) sobre reembolsos y seguridad
 POST {{base}}/api/suites/{{suite}}/robustness
+Authorization: Bearer {{apiKey}}
 Content-Type: application/json
 
 < ./robustness-seguridad.json
 
 ### 3) Reporte (409 mientras la corrida sigue en curso)
 GET {{base}}/api/runs/{{runId}}/robustness
+Authorization: Bearer {{apiKey}}
 
 ### 4) Una corrida de robustez no puede ser baseline (409 not_promotable)
 POST {{base}}/api/runs/{{runId}}/baseline
+Authorization: Bearer {{apiKey}}
 Content-Type: application/json
 
 { "force": true }
 
 ### 5) Validación: perturbación desconocida → 400
 POST {{base}}/api/suites/{{suite}}/robustness
+Authorization: Bearer {{apiKey}}
 Content-Type: application/json
 
 { "kinds": ["magia"] }

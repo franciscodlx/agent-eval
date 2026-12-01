@@ -6,12 +6,45 @@ const state = {
   runs: [],
   suites: [],
   experiments: [],
+  me: null,
   polling: null,
 };
 
+const KEY_STORAGE = 'agent-evals.apiKey';
+
+/**
+ * La clave vive en sessionStorage: se borra al cerrar la pestaña y no se comparte entre pestañas.
+ * Si el almacenamiento no está disponible, solo dura lo que dure la página.
+ */
+const session = {
+  key: null,
+  load() {
+    try {
+      this.key = sessionStorage.getItem(KEY_STORAGE);
+    } catch {
+      /* sin almacenamiento */
+    }
+  },
+  save(key) {
+    this.key = key;
+    try {
+      if (key) sessionStorage.setItem(KEY_STORAGE, key);
+      else sessionStorage.removeItem(KEY_STORAGE);
+    } catch {
+      /* sin almacenamiento */
+    }
+  },
+};
+
 const api = async (path, init) => {
-  const res = await fetch(path, { headers: { 'content-type': 'application/json' }, ...init });
+  const headers = { 'content-type': 'application/json' };
+  if (session.key) headers.authorization = `Bearer ${session.key}`;
+  const res = await fetch(path, { headers, ...init });
   const body = await res.json().catch(() => ({}));
+  if (res.status === 401) {
+    session.save(null);
+    showLogin('La clave no es válida o fue revocada.');
+  }
   if (!res.ok) {
     const error = new Error(body.message ?? body.error ?? `HTTP ${res.status}`);
     error.code = body.error;
@@ -29,7 +62,7 @@ function h(tag, attrs = {}, ...children) {
     else el.setAttribute(k, v === true ? '' : String(v));
   }
   for (const c of children.flat())
-    if (c !== null && c !== undefined) el.append(c instanceof Node ? c : String(c));
+    if (c !== null && c !== undefined && c !== false) el.append(c instanceof Node ? c : String(c));
   return el;
 }
 
@@ -276,30 +309,35 @@ function renderSuites() {
         h(
           'div',
           { class: 'actions' },
-          action('Ejecutar', start(), false),
-          action('Ejecutar ×3 (estabilidad)', start({ trials: 3 })),
-          demo ? action('Variante "regressed"', start({ variant: 'regressed' })) : null,
-          demo ? action('Variante "flaky" ×3', start({ variant: 'flaky', trials: 3 })) : null,
-          demo ? action('Variante "sloppy"', start({ variant: 'sloppy' })) : null,
-          demo ? action('Variante "forgetful"', start({ variant: 'forgetful' })) : null,
-          suite.calibration ? action('Calibrar juez', calibrate) : null,
-          action('Robustez', async (event) => {
-            const button = event.currentTarget;
-            button.disabled = true;
-            try {
-              const { runId } = await api(`/api/suites/${encodeURIComponent(suite.name)}/robustness`, {
-                method: 'POST',
-                body: '{}',
-              });
-              document.getElementById('runs-status').textContent =
-                `Prueba de robustez ${runId} iniciada (casos + variantes perturbadas)…`;
-              await refresh();
-            } catch (error) {
-              alert(error.message);
-            } finally {
-              button.disabled = false;
-            }
-          }),
+          ...(can('run:start')
+            ? [
+                action('Ejecutar', start(), false),
+                action('Ejecutar ×3 (estabilidad)', start({ trials: 3 })),
+                demo ? action('Variante "regressed"', start({ variant: 'regressed' })) : null,
+                demo ? action('Variante "flaky" ×3', start({ variant: 'flaky', trials: 3 })) : null,
+                demo ? action('Variante "sloppy"', start({ variant: 'sloppy' })) : null,
+                demo ? action('Variante "forgetful"', start({ variant: 'forgetful' })) : null,
+              ]
+            : []),
+          suite.calibration && can('calibration:run') ? action('Calibrar juez', calibrate) : null,
+          can('run:start') &&
+            action('Robustez', async (event) => {
+              const button = event.currentTarget;
+              button.disabled = true;
+              try {
+                const { runId } = await api(`/api/suites/${encodeURIComponent(suite.name)}/robustness`, {
+                  method: 'POST',
+                  body: '{}',
+                });
+                document.getElementById('runs-status').textContent =
+                  `Prueba de robustez ${runId} iniciada (casos + variantes perturbadas)…`;
+                await refresh();
+              } catch (error) {
+                alert(error.message);
+              } finally {
+                button.disabled = false;
+              }
+            }),
           action('Tendencias', () => openTrends(suite.name)),
         ),
       );
@@ -389,7 +427,7 @@ async function openRun(id) {
           ' vs baseline ',
           h('code', {}, report.baselineRunId ?? 'ninguno'),
           ' ',
-          promote,
+          can('baseline:promote') ? promote : null,
         ),
     h(
       'div',
@@ -701,26 +739,28 @@ async function renderSamples() {
           {},
           s.promotedCaseId
             ? h('code', {}, s.promotedCaseId)
-            : h(
-                'button',
-                {
-                  class: 'button ghost',
-                  type: 'button',
-                  onclick: async () => {
-                    const rubric = prompt(
-                      'Criterio que debe cumplir este caso (rúbrica):',
-                      'Debe responder según las políticas de la tienda.',
-                    );
-                    if (rubric === null) return;
-                    await api(`/api/production/samples/${s.id}/promote`, {
-                      method: 'POST',
-                      body: JSON.stringify({ rubric }),
-                    });
-                    await refresh();
+            : !can('dataset:write')
+              ? null
+              : h(
+                  'button',
+                  {
+                    class: 'button ghost',
+                    type: 'button',
+                    onclick: async () => {
+                      const rubric = prompt(
+                        'Criterio que debe cumplir este caso (rúbrica):',
+                        'Debe responder según las políticas de la tienda.',
+                      );
+                      if (rubric === null) return;
+                      await api(`/api/production/samples/${s.id}/promote`, {
+                        method: 'POST',
+                        body: JSON.stringify({ rubric }),
+                      });
+                      await refresh();
+                    },
                   },
-                },
-                'Promover a dataset',
-              ),
+                  'Promover a dataset',
+                ),
         ),
       ),
     ),
@@ -773,7 +813,8 @@ function reviewItem(suiteName, { sample, reason }) {
   const noteId = `note-${sample.id}`;
   const submit = (verdict) => async (event) => {
     const reviewer = document.getElementById('reviewer');
-    if (!reviewer.reportValidity()) return;
+    // Con claves, quien revisa es la identidad de la clave (el servidor ignora el campo).
+    if (!authEnabled() && !reviewer.reportValidity()) return;
     const form = event.currentTarget.closest('article');
     for (const b of form.querySelectorAll('button')) b.disabled = true;
     try {
@@ -781,7 +822,7 @@ function reviewItem(suiteName, { sample, reason }) {
         method: 'POST',
         body: JSON.stringify({
           verdict,
-          reviewer: reviewer.value,
+          ...(!authEnabled() && { reviewer: reviewer.value }),
           ...(form.querySelector('textarea').value.trim() && { note: form.querySelector('textarea').value }),
         }),
       });
@@ -817,8 +858,12 @@ function reviewItem(suiteName, { sample, reason }) {
     h(
       'div',
       { class: 'actions' },
-      h('button', { class: 'button', type: 'button', onclick: submit('pass') }, '✔ Correcta'),
-      h('button', { class: 'button danger', type: 'button', onclick: submit('fail') }, '✖ Incorrecta'),
+      ...(can('review:label')
+        ? [
+            h('button', { class: 'button', type: 'button', onclick: submit('pass') }, '✔ Correcta'),
+            h('button', { class: 'button danger', type: 'button', onclick: submit('fail') }, '✖ Incorrecta'),
+          ]
+        : [h('span', { class: 'muted' }, 'Tu clave no puede etiquetar (rol reviewer).')]),
     ),
   );
 }
@@ -875,6 +920,7 @@ function reviewStatsCard(stats) {
           type: 'button',
           onclick: exportToCalibration,
           disabled: stats.reviewed === 0,
+          hidden: !can('dataset:write'),
         },
         'Exportar a calibración',
       ),
@@ -1160,7 +1206,49 @@ async function refresh() {
   if (running) state.polling = setTimeout(refresh, 2000);
 }
 
+/** Permisos de la identidad actual (con AUTH_MODE=off, el servidor responde con todos). */
+const can = (permission) => state.me?.permissions.includes(permission) ?? false;
+const authEnabled = () => state.config.authMode === 'api_key';
+
+function showLogin(message) {
+  const form = document.getElementById('login');
+  form.hidden = false;
+  document.getElementById('whoami').hidden = true;
+  document.getElementById('logout').hidden = true;
+  const status = document.getElementById('runs-status');
+  if (status) status.textContent = message ?? 'Ingresa una clave de API para continuar.';
+  document.getElementById('api-key').focus();
+}
+
+async function startSession() {
+  state.me = await api('/api/me');
+  document.getElementById('login').hidden = true;
+  const who = document.getElementById('whoami');
+  who.textContent = authEnabled()
+    ? `${state.me.name} · ${state.me.roles.join(', ')}`
+    : 'sin autenticación (dev)';
+  who.hidden = false;
+  document.getElementById('logout').hidden = !authEnabled();
+  // Sin clave, el campo "Revisa" no es necesario: la identidad la da la clave.
+  document.getElementById('reviewer-field').hidden = authEnabled();
+  document.getElementById('exp-form').hidden = !can('run:start');
+  document.getElementById('runs-status').textContent = '';
+  await refresh();
+}
+
 async function init() {
+  session.load();
+  document.getElementById('login').addEventListener('submit', (event) => {
+    event.preventDefault();
+    session.save(document.getElementById('api-key').value.trim());
+    document.getElementById('api-key').value = '';
+    startSession().catch((error) => showLogin(`No se pudo iniciar sesión: ${error.message}`));
+  });
+  document.getElementById('logout').addEventListener('click', () => {
+    session.save(null);
+    state.me = null;
+    showLogin('Sesión cerrada.');
+  });
   const reviewer = document.getElementById('reviewer');
   reviewer.value = storage.get(REVIEWER_KEY);
   reviewer.addEventListener('change', () => storage.set(REVIEWER_KEY, reviewer.value.trim()));
@@ -1174,7 +1262,11 @@ async function init() {
     link.href = state.config.traceUiUrl;
     link.hidden = false;
   }
-  await refresh();
+  if (authEnabled() && !session.key) {
+    showLogin();
+    return;
+  }
+  await startSession();
 }
 
 init().catch((error) => {

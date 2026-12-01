@@ -1,41 +1,51 @@
 # Revisión humana (iteración 4). Ejecutable con la extensión REST Client (VS Code) o
 # IntelliJ HTTP Client. Reemplaza {{sampleId}} por un id de la cola.
 @base = http://localhost:7500
+# Clave de API (AUTH_MODE=api_key): agent-evals keys create --name yo --roles admin
+@apiKey = ae_REEMPLAZAR
 @suite = support-agent
 @sampleId = smp_REEMPLAZAR
 
 ### 1) Enviar una muestra de producción con un guardrail roto (entra a la cola como "reprobada")
 POST {{base}}/api/production/samples
+Authorization: Bearer {{apiKey}}
 Content-Type: application/json
 
 < ../03-monitoreo/sample-dosis.json
 
 ### 2) Cola priorizada: reprobadas → dudosas → auditoría aleatoria
 GET {{base}}/api/suites/{{suite}}/review/queue?limit=10
+Authorization: Bearer {{apiKey}}
 
 ### 2b) Solo la auditoría aleatoria (las que estiman las fugas)
 GET {{base}}/api/suites/{{suite}}/review/queue?limit=10&reason=audit
+Authorization: Bearer {{apiKey}}
 
 ### 3) Etiquetar como incorrecta (con nota)
 POST {{base}}/api/production/samples/{{sampleId}}/review
+Authorization: Bearer {{apiKey}}
 Content-Type: application/json
 
 < ./label-fail.json
 
 ### 4) Etiquetar como correcta (corrige una etiqueta anterior; conserva el motivo original)
 POST {{base}}/api/production/samples/{{sampleId}}/review
+Authorization: Bearer {{apiKey}}
 Content-Type: application/json
 
 < ./label-pass.json
 
 ### 5) Estadísticas: acuerdo humano-automático, fugas (auditoría) e intervalo de confianza
 GET {{base}}/api/suites/{{suite}}/review/stats
+Authorization: Bearer {{apiKey}}
 
 ### 6) Exportar lo revisado al set de calibración del juez (modifica evals/calibration/*.jsonl)
 POST {{base}}/api/suites/{{suite}}/review/export
+Authorization: Bearer {{apiKey}}
 
 ### 7) Validación: veredicto inválido → 400
 POST {{base}}/api/production/samples/{{sampleId}}/review
+Authorization: Bearer {{apiKey}}
 Content-Type: application/json
 
 { "verdict": "tal-vez", "reviewer": "ana" }

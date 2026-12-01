@@ -627,3 +627,14 @@ textarea {
     grid-row: 2;
   }
 }
+
+/* Sesión */
+.login {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.login input {
+  inline-size: min(22rem, 60vw);
+}

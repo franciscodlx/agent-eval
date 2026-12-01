@@ -12,6 +12,11 @@ const app = createHttpApp(container.services, {
   publicDir: resolve(config.PUBLIC_DIR),
   logger,
   metricsHandler: container.metrics.handler,
+  auth: {
+    mode: config.AUTH_MODE,
+    metricsPublic: config.METRICS_PUBLIC,
+    ingestLimit: { capacity: config.INGEST_BURST, refillPerSec: config.INGEST_RATE_PER_SEC },
+  },
   ...(config.TRACE_UI_URL && { traceUiUrl: config.TRACE_UI_URL }),
 });
 
@@ -24,8 +29,15 @@ const healthTimer = setInterval(() => {
   });
 }, HEALTH_REFRESH_MS).unref();
 
+if (config.AUTH_MODE === 'off') {
+  logger.warn('AUTH_MODE=off: la API no exige autenticación (solo para desarrollo local)');
+}
+
 const server = app.listen(config.PORT, () => {
-  logger.info(`agent-evals escuchando en http://localhost:${config.PORT}`, { mode: config.mode });
+  logger.info(`agent-evals escuchando en http://localhost:${config.PORT}`, {
+    mode: config.mode,
+    auth: config.AUTH_MODE,
+  });
 });
 
 const shutdown = (signal: string): void => {

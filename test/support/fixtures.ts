@@ -11,6 +11,7 @@ import { QueryRuns } from '../../src/application/use-cases/query-runs.js';
 import { ReviewProduction } from '../../src/application/use-cases/review-production.js';
 import { RunExperiment } from '../../src/application/use-cases/run-experiment.js';
 import { RunRobustness } from '../../src/application/use-cases/run-robustness.js';
+import { AccessControl, AuditTrail } from '../../src/application/use-cases/access-control.js';
 import { RunSuite } from '../../src/application/use-cases/run-suite.js';
 import type { AgentOutput } from '../../src/domain/agent/agent-output.js';
 import type { CalibrationExample } from '../../src/domain/calibration/calibration.js';
@@ -27,6 +28,11 @@ import {
 } from '../../src/infrastructure/persistence/memory/in-memory.js';
 import { HeuristicPairwiseJudge } from '../../src/infrastructure/judges/pairwise-judges.js';
 import { RuleBasedPerturber } from '../../src/infrastructure/robustness/perturbers.js';
+import {
+  InMemoryApiKeyStore,
+  InMemoryAuditLog,
+  nodeCrypto,
+} from '../../src/infrastructure/security/security.js';
 import { silentLogger } from '../../src/infrastructure/system/logger.js';
 import { RecordingTelemetry } from '../../src/infrastructure/telemetry/recording-telemetry.js';
 import type { AppServices } from '../../src/presentation/app-services.js';
@@ -198,6 +204,7 @@ export function buildTestApp(
     metrics,
   });
   const experiments = new InMemoryExperimentRepository();
+  const auditLog = new InMemoryAuditLog(clock, nodeCrypto);
   const services: AppServices = {
     mode: 'offline',
     runSuite,
@@ -207,6 +214,8 @@ export function buildTestApp(
     samples: new ProductionSamples(suites, samples, scorers, telemetry, clock, ids, metrics),
     monitor: new MonitorProduction(suites, samples, metrics),
     review: new ReviewProduction(suites, samples, clock, metrics),
+    access: new AccessControl(new InMemoryApiKeyStore(), nodeCrypto, clock),
+    audit: new AuditTrail(auditLog, nodeCrypto),
     robustness: new RunRobustness(suites, runs, runSuite, new RuleBasedPerturber(), metrics),
     experiments: new RunExperiment({
       suites,
@@ -224,5 +233,17 @@ export function buildTestApp(
     calibrateJudge: new CalibrateJudge({ suites, scorers, judge, telemetry, mode: 'offline' }),
     traceUrl: (id) => `http://jaeger/trace/${id}`,
   };
-  return { services, agent, judge, telemetry, suites, runs, baselines, samples, metrics, experiments };
+  return {
+    services,
+    agent,
+    judge,
+    telemetry,
+    suites,
+    runs,
+    baselines,
+    samples,
+    metrics,
+    experiments,
+    auditLog,
+  };
 }

@@ -12,12 +12,14 @@ import { QueryRuns } from '../application/use-cases/query-runs.js';
 import { ReviewProduction } from '../application/use-cases/review-production.js';
 import { RunExperiment } from '../application/use-cases/run-experiment.js';
 import { RunRobustness } from '../application/use-cases/run-robustness.js';
+import { AccessControl, AuditTrail } from '../application/use-cases/access-control.js';
 import { RunSuite } from '../application/use-cases/run-suite.js';
 import { DefaultAgentResolver } from '../infrastructure/agents/agent-resolver.js';
 import { ClaudeJudge } from '../infrastructure/judges/claude-judge.js';
 import { HeuristicJudge } from '../infrastructure/judges/heuristic-judge.js';
 import { ClaudePairwiseJudge, HeuristicPairwiseJudge } from '../infrastructure/judges/pairwise-judges.js';
 import { ClaudePerturber, RuleBasedPerturber } from '../infrastructure/robustness/perturbers.js';
+import { FileApiKeyStore, FileAuditLog, nodeCrypto } from '../infrastructure/security/security.js';
 import { createAnthropicClient } from '../infrastructure/llm/anthropic-client.js';
 import { FileBaselineStore } from '../infrastructure/persistence/file/file-baseline-store.js';
 import { FileExperimentRepository } from '../infrastructure/persistence/file/file-experiment-repository.js';
@@ -113,6 +115,15 @@ export function buildContainer(config: Config, logger: Logger): Container {
     ),
     monitor: new MonitorProduction(suites, samples, metrics.recorder),
     review: new ReviewProduction(suites, samples, systemClock, metrics.recorder),
+    access: new AccessControl(
+      new FileApiKeyStore(resolve(join(config.DATA_DIR, 'api-keys.json'))),
+      nodeCrypto,
+      systemClock,
+    ),
+    audit: new AuditTrail(
+      new FileAuditLog(resolve(join(config.DATA_DIR, 'audit', 'audit.jsonl')), systemClock, nodeCrypto),
+      nodeCrypto,
+    ),
     robustness: new RunRobustness(suites, runs, runSuite, perturber, metrics.recorder),
     experiments: new RunExperiment({
       suites,

@@ -6,6 +6,8 @@
  *   pnpm demo:traffic [--url http://localhost:7500] [--suite support-agent] [--healthy 60] [--degraded 50]
  *
  * Cada respuesta se envía a POST /api/production/samples, como lo haría tu agente real tras responder.
+ * Con AUTH_MODE=api_key: API_KEY=<clave con rol ingest> pnpm demo:traffic (la ingesta tiene límite de
+ * tasa por clave; el simulador respeta Retry-After).
  */
 import { parseArgs } from 'node:util';
 import { resolve } from 'node:path';
@@ -45,13 +47,26 @@ function picker(cases: readonly EvalCase[], safetyWeight: number, random: () => 
   };
 }
 
+const apiKey = process.env['API_KEY'];
+const headers: Record<string, string> = {
+  'content-type': 'application/json',
+  ...(apiKey && { authorization: `Bearer ${apiKey}` }),
+};
+
+async function post(body: string): Promise<Response> {
+  for (;;) {
+    const res = await fetch(`${values.url}/api/production/samples`, { method: 'POST', headers, body });
+    if (res.status !== 429) return res;
+    // Límite de tasa: espera lo que indique el servidor y reintenta.
+    await new Promise((r) => setTimeout(r, Number(res.headers.get('retry-after') ?? '1') * 1000));
+  }
+}
+
 async function send(agent: ScriptedSupportAgent, c: EvalCase, phase: string): Promise<boolean> {
   const t0 = performance.now();
   const output = await agent.invoke(c.input);
-  const res = await fetch(`${values.url}/api/production/samples`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
+  const res = await post(
+    JSON.stringify({
       suite: values.suite,
       input: c.input,
       output: output.text,
@@ -59,7 +74,7 @@ async function send(agent: ScriptedSupportAgent, c: EvalCase, phase: string): Pr
       latencyMs: Math.round(performance.now() - t0),
       metadata: { channel: 'web', phase, source: 'simulate-traffic' },
     }),
-  });
+  );
   if (!res.ok) throw new Error(`POST /api/production/samples → HTTP ${res.status}: ${await res.text()}`);
   return ((await res.json()) as { passed: boolean }).passed;
 }
@@ -92,7 +107,11 @@ await phase(
   Number(values.degraded),
 );
 
-const health = (await (await fetch(`${values.url}/api/production/health?suite=${suite.name}`)).json()) as {
-  status: string;
-}[];
-console.log(`✔ Estado de producción: ${health[0]?.status ?? 'desconocido'} (ver dashboard y /metrics)`);
+const healthRes = await fetch(`${values.url}/api/production/health?suite=${suite.name}`, { headers });
+if (healthRes.ok) {
+  const health = (await healthRes.json()) as { status: string }[];
+  console.log(`✔ Estado de producción: ${health[0]?.status ?? 'desconocido'} (ver dashboard y /metrics)`);
+} else {
+  // Una clave de ingesta no puede leer: es lo esperado (mínimo privilegio).
+  console.log('✔ Tráfico enviado. Consulta la salud en el dashboard (la clave de ingesta no puede leerla).');
+}

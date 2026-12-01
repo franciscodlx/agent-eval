@@ -2,6 +2,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { parseArgs } from 'node:util';
 import { isPerturbation } from '../../domain/robustness/robustness.js';
+import { ROLES } from '../../domain/security/access.js';
+import type { AuditAction, AuditDetails } from '../../domain/security/audit.js';
 import { DomainError } from '../../domain/shared/errors.js';
 import type { AppServices } from '../app-services.js';
 import { formatCalibration, renderCalibrationMarkdown } from '../reporters/calibration.js';
@@ -16,7 +18,19 @@ import { formatQueue, formatReviewStats } from '../reporters/review.js';
 export interface CliIO {
   out(line: string): void;
   err(line: string): void;
+  /** Quién ejecuta (para la auditoría): `cli:<usuario del sistema>`. */
+  readonly actor?: string;
 }
+
+/** La CLI es local y de confianza (quien tiene acceso al repo y a los datos), pero queda auditada. */
+const auditCli = (
+  app: AppServices,
+  io: CliIO,
+  action: AuditAction,
+  target: string,
+  details?: AuditDetails,
+): Promise<unknown> =>
+  app.audit.record({ actor: io.actor ?? 'cli', action, target, outcome: 'ok', ...(details && { details }) });
 
 /** Códigos de salida estables: el CI depende de ellos. */
 export const ExitCode = { ok: 0, regression: 1, usage: 2, error: 3 } as const;
@@ -47,6 +61,10 @@ Uso:
   agent-evals robustness <suite> [--kinds typos,casing,noise,paraphrase,pressure,injection]
       [--tags a,b] [--variant v] [--report-md <ruta>] [--json <ruta>]
                                        Pruebas metamórficas (exit 1 si la robustez < minRobustness)
+  agent-evals keys create --name <nombre> --roles <rol,rol>   Crea una clave de API (se muestra una vez)
+      roles: viewer · operator · reviewer · ingest · admin
+  agent-evals keys list · agent-evals keys revoke <id>
+  agent-evals audit list [--limit n] · agent-evals audit verify   (verify: exit 1 si la cadena está rota)
   agent-evals compare <runId>          Compara una corrida con el baseline
   agent-evals baseline <runId> [--force]  Promueve una corrida a baseline (--force si no pasa los gates)
   agent-evals list [--suite <s>]       Corridas recientes
@@ -76,6 +94,10 @@ export async function runCli(argv: readonly string[], app: AppServices, io: CliI
         return await reviewCommand(rest, app, io);
       case 'experiment':
         return await experimentCommand(rest, app, io);
+      case 'keys':
+        return await keysCommand(rest, app, io);
+      case 'audit':
+        return await auditCommand(rest, app, io);
       case 'robustness':
         return await robustnessCommand(rest, app, io);
       case 'compare': {
@@ -95,6 +117,11 @@ export async function runCli(argv: readonly string[], app: AppServices, io: CliI
         const runId = positionals[0];
         if (!runId) return usage(io, 'Falta <runId>');
         const run = await app.promoteBaseline.execute(runId, { force: values.force });
+        await auditCli(app, io, 'baseline.promote', run.id, {
+          suite: run.suite,
+          mode: run.context.mode,
+          force: values.force,
+        });
         io.out(`Baseline de '${run.suite}' (${run.context.mode}) → ${run.id}`);
         return ExitCode.ok;
       }
@@ -183,6 +210,11 @@ async function runCommand(args: readonly string[], app: AppServices, io: CliIO):
 
   if (values.promote && report.verdict === 'pass') {
     await app.promoteBaseline.execute(run.id);
+    await auditCli(app, io, 'baseline.promote', run.id, {
+      suite: run.suite,
+      mode: run.context.mode,
+      force: false,
+    });
     io.out(`★ Nuevo baseline: ${run.id}`);
   }
   return report.verdict === 'fail' && !values['no-gate'] ? ExitCode.regression : ExitCode.ok;
@@ -242,6 +274,7 @@ async function reviewCommand(args: readonly string[], app: AppServices, io: CliI
         reviewer: values.reviewer,
         ...(values.note !== undefined && { note: values.note }),
       });
+      await auditCli(app, io, 'review.label', sample.id, { verdict, suite: sample.suite });
       const agrees = (verdict === 'pass') === sample.passed;
       io.out(
         `✔ ${sample.id} etiquetada ${verdict} (${sample.review?.reason ?? ''})` +
@@ -251,6 +284,7 @@ async function reviewCommand(args: readonly string[], app: AppServices, io: CliI
     }
     case 'export': {
       const result = await app.review.exportToCalibration(target);
+      await auditCli(app, io, 'calibration.export', result.suite, { added: result.added });
       io.out(
         `✔ ${result.added} ejemplo(s) agregados al set de calibración de '${result.suite}'` +
           ` (${result.alreadyExported} ya estaban). Ejecuta 'agent-evals calibrate ${result.suite}'.`,
@@ -337,4 +371,85 @@ async function robustnessCommand(args: readonly string[], app: AppServices, io: 
   if (values['report-md']) await writeOut(values['report-md'], renderRobustnessMarkdown(report));
   if (values.json) await writeOut(values.json, `${JSON.stringify(report, null, 2)}\n`);
   return report.verdict === 'pass' ? ExitCode.ok : ExitCode.regression;
+}
+
+async function keysCommand(args: readonly string[], app: AppServices, io: CliIO): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    options: { name: { type: 'string' }, roles: { type: 'string' } },
+  });
+  const [action, id] = positionals;
+  switch (action ?? '') {
+    case 'create': {
+      if (!values.name || !values.roles)
+        return usage(io, 'Uso: keys create --name <nombre> --roles <rol,rol>');
+      const created = await app.access.createKey({
+        name: values.name,
+        roles: values.roles.split(',').map((r) => r.trim()),
+      });
+      await auditCli(app, io, 'key.create', created.record.id, {
+        name: created.record.name,
+        roles: created.record.roles.join(','),
+      });
+      io.out(
+        `✔ Clave '${created.record.name}' (${created.record.roles.join(', ')}) · id ${created.record.id}`,
+      );
+      io.out('  Guárdala ahora: no se vuelve a mostrar (solo se almacena su hash).');
+      io.out(created.key);
+      return ExitCode.ok;
+    }
+    case 'list': {
+      const keys = await app.access.listKeys();
+      if (keys.length === 0) io.out('No hay claves. Crea una con: keys create --name <n> --roles admin');
+      for (const k of keys) {
+        io.out(
+          `${k.id}  ${k.name.padEnd(20)} ${k.roles.join(',').padEnd(24)} ${k.createdAt}` +
+            (k.revokedAt ? `  REVOCADA ${k.revokedAt}` : ''),
+        );
+      }
+      return ExitCode.ok;
+    }
+    case 'revoke': {
+      if (!id) return usage(io, 'Uso: keys revoke <id>');
+      const revoked = await app.access.revoke(id);
+      await auditCli(app, io, 'key.revoke', revoked.id, { name: revoked.name });
+      io.out(`✔ Clave ${revoked.id} (${revoked.name}) revocada`);
+      return ExitCode.ok;
+    }
+    default:
+      return usage(io, `Acción de keys desconocida. Roles válidos: ${ROLES.join(', ')}`);
+  }
+}
+
+async function auditCommand(args: readonly string[], app: AppServices, io: CliIO): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    options: { limit: { type: 'string', default: '30' } },
+  });
+  switch (positionals[0] ?? '') {
+    case 'list': {
+      const limit = Number(values.limit);
+      if (!Number.isInteger(limit) || limit < 1) return usage(io, '--limit debe ser un entero positivo');
+      for (const e of await app.audit.list(limit)) {
+        const details = e.details ? ` ${JSON.stringify(e.details)}` : '';
+        io.out(
+          `#${e.seq} ${e.at} ${e.outcome.padEnd(6)} ${e.action.padEnd(18)} ${e.actor} → ${e.target ?? '—'}${details}`,
+        );
+      }
+      return ExitCode.ok;
+    }
+    case 'verify': {
+      const v = await app.audit.verify();
+      io.out(
+        v.valid
+          ? `✔ Cadena de auditoría íntegra (${v.checked} entradas)`
+          : `✖ Cadena rota en la entrada #${v.brokenAt ?? '?'}: ${v.reason ?? ''}`,
+      );
+      return v.valid ? ExitCode.ok : ExitCode.regression;
+    }
+    default:
+      return usage(io, 'Uso: audit list [--limit n] · audit verify');
+  }
 }

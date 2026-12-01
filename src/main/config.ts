@@ -27,6 +27,14 @@ const EnvSchema = z.object({
   BASELINES_DIR: z.string().default('evals/baselines'),
   PUBLIC_DIR: z.string().default('public'),
 
+  /** api_key (por defecto): toda la API exige `Authorization: Bearer <clave>`. off: solo desarrollo. */
+  AUTH_MODE: z.enum(['api_key', 'off']).default('api_key'),
+  /** /metrics sin clave (Prometheus en red privada). En otro caso exige el permiso metrics:read. */
+  METRICS_PUBLIC: bool.default(false),
+  INGEST_RATE_PER_SEC: z.coerce.number().positive().default(20),
+  INGEST_BURST: z.coerce.number().int().positive().default(40),
+  NODE_ENV: z.string().optional(),
+
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error', 'silent']).default('info'),
   LOG_PRETTY: bool.default(false),
 });
@@ -47,6 +55,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const hasCredentials = Boolean(parsed.data.ANTHROPIC_API_KEY ?? parsed.data.ANTHROPIC_AUTH_TOKEN);
   if (parsed.data.EVAL_MODE === 'live' && !hasCredentials) {
     throw new Error('EVAL_MODE=live requiere ANTHROPIC_API_KEY o ANTHROPIC_AUTH_TOKEN');
+  }
+  if (parsed.data.AUTH_MODE === 'off' && parsed.data.NODE_ENV === 'production') {
+    throw new Error('AUTH_MODE=off no está permitido con NODE_ENV=production');
   }
   const mode: RunMode =
     parsed.data.EVAL_MODE === 'auto' ? (hasCredentials ? 'live' : 'offline') : parsed.data.EVAL_MODE;

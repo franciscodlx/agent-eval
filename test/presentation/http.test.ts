@@ -21,6 +21,7 @@ describe('API HTTP', () => {
     expect((await request(http).get('/api/config')).body).toEqual({
       mode: 'offline',
       traceUiUrl: 'http://jaeger',
+      authMode: 'off',
     });
     const suites = await request(http).get('/api/suites');
     expect(suites.body[0]).toMatchObject({ caseCount: 3, suite: { name: 'demo' } });

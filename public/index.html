@@ -17,6 +17,20 @@
         </p>
       </div>
       <div class="topbar-meta">
+        <form id="login" class="login" hidden>
+          <label for="api-key" class="sr-only">Clave de API</label>
+          <input
+            id="api-key"
+            type="password"
+            autocomplete="off"
+            placeholder="Clave de API (ae_…)"
+            required
+            spellcheck="false"
+          />
+          <button class="button" type="submit">Entrar</button>
+        </form>
+        <span id="whoami" class="muted" hidden></span>
+        <button id="logout" class="button ghost" type="button" hidden>Salir</button>
         <span id="mode" class="badge">…</span>
         <a id="trace-ui" class="button ghost" href="#" target="_blank" rel="noopener" hidden
           >Abrir Jaeger ↗</a
@@ -126,7 +140,7 @@
               <option value="audit">auditoría aleatoria</option>
             </select>
           </label>
-          <label class="reviewer-field"
+          <label id="reviewer-field" class="reviewer-field"
             >Revisa
             <input id="reviewer" name="reviewer" autocomplete="name" placeholder="tu nombre" required />
           </label>

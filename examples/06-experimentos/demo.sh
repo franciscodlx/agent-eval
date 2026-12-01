@@ -3,6 +3,8 @@
 #   ./examples/06-experimentos/demo.sh          # CLI: A/A, regressed y sloppy
 #   ./examples/06-experimentos/demo.sh --api    # además, vía API contra el servidor (pnpm up)
 set -uo pipefail
+# Con AUTH_MODE=api_key: export API_KEY=ae_… (clave con los roles que usa cada paso; admin para todo).
+curl() { if [[ -n "${API_KEY:-}" ]]; then command curl -H "authorization: Bearer $API_KEY" "$@"; else command curl "$@"; fi; }
 cd "$(dirname "$0")/../.."
 BASE="${BASE:-http://localhost:7500}"
 

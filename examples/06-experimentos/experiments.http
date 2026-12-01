@@ -1,34 +1,42 @@
 # Experimentos A/B (iteración 6). REST Client (VS Code) o IntelliJ HTTP Client.
 @base = http://localhost:7500
+# Clave de API (AUTH_MODE=api_key): agent-evals keys create --name yo --roles admin
+@apiKey = ae_REEMPLAZAR
 @suite = support-agent
 @experimentId = exp_REEMPLAZAR
 
 ### 1) A/B: estable vs descuidada, con juez por pares (202 + experimentId)
 POST {{base}}/api/suites/{{suite}}/experiments
+Authorization: Bearer {{apiKey}}
 Content-Type: application/json
 
 < ./experiment-sloppy.json
 
 ### 2) Prueba A/A (control del método: debe dar "sin diferencia")
 POST {{base}}/api/suites/{{suite}}/experiments
+Authorization: Bearer {{apiKey}}
 Content-Type: application/json
 
 < ./experiment-aa.json
 
 ### 3) Resultado (status: running → completed)
 GET {{base}}/api/experiments/{{experimentId}}
+Authorization: Bearer {{apiKey}}
 
 ### 4) Lista
 GET {{base}}/api/experiments?suite={{suite}}
+Authorization: Bearer {{apiKey}}
 
 ### 5) Comparar dos corridas ya existentes (ids de GET /api/runs)
 POST {{base}}/api/experiments/compare
+Authorization: Bearer {{apiKey}}
 Content-Type: application/json
 
 { "runA": "run_REEMPLAZAR_A", "runB": "run_REEMPLAZAR_B", "pairwise": true }
 
 ### 6) Validación: repeticiones fuera de rango → 400
 POST {{base}}/api/suites/{{suite}}/experiments
+Authorization: Bearer {{apiKey}}
 Content-Type: application/json
 
 { "b": { "variant": "sloppy" }, "trials": 0 }

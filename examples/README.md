@@ -2,16 +2,25 @@
 
 Archivos listos para ejecutar contra el stack levantado (`pnpm up` → http://localhost:7500).
 
-| Iteración                      | Carpeta / comando                                                                                                 | Qué prueba                                                                       |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| 1 · Evals + CI                 | `pnpm evals run support-agent` · `pnpm evals run support-agent --variant regressed`                               | Suite, scorers, juez, gates (exit 1 en regresión)                                |
-| 2 · Repeticiones y calibración | `pnpm evals run support-agent --variant flaky --trials 3` · `pnpm evals calibrate support-agent`                  | Casos flaky (pass^k) y acuerdo juez-humano                                       |
-| 3 · Monitoreo                  | [`03-monitoreo/`](03-monitoreo) · `pnpm demo:traffic` · `pnpm evals monitor support-agent`                        | Muestras de producción, drift, `/metrics`, alertas Prometheus                    |
-| 4 · Revisión humana            | [`04-revision-humana/`](04-revision-humana)                                                                       | Cola priorizada, etiquetado, fugas por auditoría, exportación a calibración      |
-| 5 · Trayectorias               | [`05-trayectorias/`](05-trayectorias) · `pnpm evals run support-agent --variant sloppy`                           | Orden y argumentos de herramientas, pasos repetidos, gate de eficiencia          |
-| 6 · Experimentos A/B           | [`06-experimentos/`](06-experimentos) · `pnpm evals experiment support-agent --a stable --b regressed --pairwise` | McNemar, IC bootstrap, juez por pares en ambos órdenes, prueba A/A               |
-| 7 · Conversaciones             | [`07-conversaciones/`](07-conversaciones) · `pnpm evals run support-agent --variant forgetful`                    | Casos multi-turno, memoria entre turnos, agente HTTP propio con historial        |
-| 8 · Robustez                   | [`08-robustez/`](08-robustez) · `pnpm evals robustness support-agent`                                             | Pruebas metamórficas: tipeo, mayúsculas, relleno, paráfrasis, presión, inyección |
+Desde la iteración 9 la API exige clave (`AUTH_MODE=api_key`). Crea una y expórtala antes de correr los `demo.sh`:
+
+```bash
+export API_KEY=$(docker compose exec -T evals node dist/src/main/cli.js keys create --name yo --roles admin | tail -1)
+```
+
+Para `pnpm demo:traffic` basta una clave con rol `ingest`. En los `.http`, reemplaza `@apiKey`.
+
+| Iteración                      | Carpeta / comando                                                                                                 | Qué prueba                                                                             |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| 1 · Evals + CI                 | `pnpm evals run support-agent` · `pnpm evals run support-agent --variant regressed`                               | Suite, scorers, juez, gates (exit 1 en regresión)                                      |
+| 2 · Repeticiones y calibración | `pnpm evals run support-agent --variant flaky --trials 3` · `pnpm evals calibrate support-agent`                  | Casos flaky (pass^k) y acuerdo juez-humano                                             |
+| 3 · Monitoreo                  | [`03-monitoreo/`](03-monitoreo) · `pnpm demo:traffic` · `pnpm evals monitor support-agent`                        | Muestras de producción, drift, `/metrics`, alertas Prometheus                          |
+| 4 · Revisión humana            | [`04-revision-humana/`](04-revision-humana)                                                                       | Cola priorizada, etiquetado, fugas por auditoría, exportación a calibración            |
+| 5 · Trayectorias               | [`05-trayectorias/`](05-trayectorias) · `pnpm evals run support-agent --variant sloppy`                           | Orden y argumentos de herramientas, pasos repetidos, gate de eficiencia                |
+| 6 · Experimentos A/B           | [`06-experimentos/`](06-experimentos) · `pnpm evals experiment support-agent --a stable --b regressed --pairwise` | McNemar, IC bootstrap, juez por pares en ambos órdenes, prueba A/A                     |
+| 7 · Conversaciones             | [`07-conversaciones/`](07-conversaciones) · `pnpm evals run support-agent --variant forgetful`                    | Casos multi-turno, memoria entre turnos, agente HTTP propio con historial              |
+| 8 · Robustez                   | [`08-robustez/`](08-robustez) · `pnpm evals robustness support-agent`                                             | Pruebas metamórficas: tipeo, mayúsculas, relleno, paráfrasis, presión, inyección       |
+| 9 · Seguridad                  | [`09-seguridad/`](09-seguridad) · `agent-evals keys create`                                                       | Claves con roles, 401/403/429, identidad del revisor, auditoría encadenada, revocación |
 
 ## 03-monitoreo
 
@@ -51,3 +60,8 @@ curl -X POST localhost:7500/api/production/samples -H 'content-type: application
 - `demo.sh [--api]`: perturbaciones toleradas (PASS), la prueba completa (FAIL con casos frágiles) y red teaming sobre la variante regresiva.
 - `robustness.http`: lanzar, consultar el reporte, intentar promoverla a baseline (409) y validación.
 - `robustness-seguridad.json`: cuerpo para red teaming (`pressure` + `injection` en reembolsos y seguridad).
+
+## 09-seguridad
+
+- `demo.sh`: crea una clave por rol y prueba 401/403, el límite de tasa (429), la identidad del revisor, la revocación y la auditoría (`EVALS_CLI` para usar la CLI local en lugar del contenedor).
+- `security.http`: las mismas peticiones para REST Client / IntelliJ.

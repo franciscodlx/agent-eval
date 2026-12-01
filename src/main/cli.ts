@@ -1,3 +1,4 @@
+import { userInfo } from 'node:os';
 import { runCli, ExitCode } from '../presentation/cli/cli.js';
 import { createLogger } from '../infrastructure/system/logger.js';
 import { loadConfig } from './config.js';
@@ -20,6 +21,7 @@ async function main(): Promise<number> {
   const container = buildContainer(config, logger);
   try {
     return await runCli(process.argv.slice(2), container.services, {
+      actor: `cli:${userInfo().username}`,
       out: (line) => {
         console.log(line);
       },

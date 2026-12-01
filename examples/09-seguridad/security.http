@@ -1,0 +1,34 @@
+# Seguridad (iteración 9). REST Client (VS Code) o IntelliJ HTTP Client.
+# Claves: docker compose exec evals node dist/src/main/cli.js keys create --name <n> --roles <rol>
+@base = http://localhost:7500
+@adminKey = ae_REEMPLAZAR
+@viewerKey = ae_REEMPLAZAR
+@ingestKey = ae_REEMPLAZAR
+
+### 1) Público: modo de autenticación
+GET {{base}}/api/config
+
+### 2) Sin clave → 401 (WWW-Authenticate: Bearer)
+GET {{base}}/api/runs
+
+### 3) Identidad y permisos de la clave
+GET {{base}}/api/me
+Authorization: Bearer {{viewerKey}}
+
+### 4) viewer no puede ejecutar → 403 (queda en la auditoría)
+POST {{base}}/api/suites/support-agent/runs
+Authorization: Bearer {{viewerKey}}
+Content-Type: application/json
+
+{}
+
+### 5) La clave de ingesta solo envía muestras
+POST {{base}}/api/production/samples
+Authorization: Bearer {{ingestKey}}
+Content-Type: application/json
+
+< ../03-monitoreo/sample-ok.json
+
+### 6) Auditoría con verificación de la cadena (admin)
+GET {{base}}/api/audit?limit=20
+Authorization: Bearer {{adminKey}}

@@ -12,6 +12,7 @@ Plataforma de evals y observabilidad de agentes (Node 22 + TypeScript estricto, 
 - `pnpm evals monitor [<suite>]` — drift en producción (exit 1 = alerta).
 - `pnpm evals review queue|stats|export <suite>` · `review label <sampleId> pass|fail --reviewer <r>` — revisión humana (stats: exit 1 = fugas sobre el máximo).
 - `pnpm evals experiment <suite> --a <v> --b <v> [--pairwise]` · `experiment --runs <idA> <idB>` — A/B pareado (exit 1 = B significativamente peor).
+- `pnpm evals keys create --name <n> --roles <rol,rol>` · `keys list` · `keys revoke <id>` · `audit list` · `audit verify` — claves de API y auditoría. En el contenedor: `docker compose exec evals node dist/src/main/cli.js …`.
 - `pnpm evals robustness <suite> [--kinds a,b] [--tags] [--variant]` — pruebas metamórficas (exit 1 = frágil).
 - `examples/` — archivos de prueba por iteración (`.http`, payloads JSON, `demo.sh`).
 - `pnpm dev` — servidor con recarga.
@@ -20,6 +21,7 @@ Plataforma de evals y observabilidad de agentes (Node 22 + TypeScript estricto, 
 
 - Clean Architecture: `domain` puro → `application` (casos de uso + puertos) → `infrastructure` / `presentation` → `main`. ESLint falla si se cruza una frontera.
 - Trayectorias: los casos con herramientas deben declarar `expectedTrajectory` (orden + argumentos clave). Usa `strict` con `steps: []` para "no debe llamar herramientas". En las trazas solo van los nombres de herramientas, nunca los argumentos.
+- Seguridad: toda ruta nueva bajo `/api` necesita su permiso (`can('<permiso>')` en `app.ts`) y, si cambia estado, una entrada de auditoría (`audit(...)`). Nunca guardes claves en claro ni las registres en logs. La identidad (revisor, actor) sale de la clave, nunca del cuerpo. `createHttpApp` usa `auth: off` por defecto (tests); el servidor real lo toma de `AUTH_MODE` (por defecto `api_key`).
 - Robustez: una perturbación nunca debe cambiar el significado (no toques entidades: `ORD-XXXX`, números) y debe ser determinista (semilla por caso/tipo). Para regex sobre texto en español usa límites Unicode (`(?<!\p{L})…(?!\p{L})`), no `\b`: `\b` es ASCII y falla con acentos. No "arregles" el doble offline para que pase robustez: su fragilidad es la demo.
 - Conversaciones: los agentes son sin estado; el historial lo pasa el runner (`invoke(input, signal, history)`). No guardes estado entre llamadas en un `AgentUnderTest`: rompería la reproducibilidad y mezclaría casos. Las expectativas del caso aplican a la respuesta final; las de cada turno van en `followUps`.
 - Gates que comparan con el baseline: si el dataset puede haber cambiado, compara solo los casos comunes (como `tool_calls_increase`).

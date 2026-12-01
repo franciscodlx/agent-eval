@@ -4,6 +4,8 @@
 #   ./examples/04-revision-humana/demo.sh --export   # además exporta al set de calibración
 # Requiere: curl y jq. BASE=http://localhost:7500 por defecto.
 set -euo pipefail
+# Con AUTH_MODE=api_key: export API_KEY=ae_… (clave con los roles que usa cada paso; admin para todo).
+curl() { if [[ -n "${API_KEY:-}" ]]; then command curl -H "authorization: Bearer $API_KEY" "$@"; else command curl "$@"; fi; }
 
 BASE="${BASE:-http://localhost:7500}"
 SUITE="${SUITE:-support-agent}"
